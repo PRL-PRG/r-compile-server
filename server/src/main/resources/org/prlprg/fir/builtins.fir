@@ -76,6 +76,30 @@ fun `/`(lhs, rhs) {
   (lhs:R, rhs:I) --> R { ... }
 }
 
+fun `%%`(lhs, rhs) {
+  (lhs:*@!, rhs:*@!) -+> V { ... }
+  (lhs:v1(I), rhs:v1(I)) --> v1(I) { ... }
+  @signals (lhs:v1(R), rhs:v1(R)) --> v1(R) { ... }
+  @signals (lhs:v1(I), rhs:v1(R)) --> v1(R) { ... }
+  @signals (lhs:v1(R), rhs:v1(I)) --> v1(R) { ... }
+  (lhs:I, rhs:I) --> I { ... }
+  @signals (lhs:R, rhs:R) --> R { ... }
+  @signals (lhs:I, rhs:R) --> R { ... }
+  @signals (lhs:R, rhs:I) --> R { ... }
+}
+
+fun `%/%`(lhs, rhs) {
+  (lhs:*@!, rhs:*@!) -+> V { ... }
+  (lhs:v1(I), rhs:v1(I)) --> v1(I) { ... }
+  (lhs:v1(R), rhs:v1(R)) --> v1(R) { ... }
+  (lhs:v1(I), rhs:v1(R)) --> v1(R) { ... }
+  (lhs:v1(R), rhs:v1(I)) --> v1(R) { ... }
+  (lhs:I, rhs:I) --> I { ... }
+  (lhs:R, rhs:R) --> R { ... }
+  (lhs:I, rhs:R) --> R { ... }
+  (lhs:R, rhs:I) --> R { ... }
+}
+
 fun `^`(lhs, rhs) {
   (lhs:*@!, rhs:*@!) -+> V { ... }
   @signals (lhs:v(I), rhs:v(I)) --> v(R) { ... }
