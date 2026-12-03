@@ -550,6 +550,14 @@ DEFINE_INLINE_BUILTIN(Rboolean, _u3d_u3d, scalar_int_scalar_int_fx_none_ret_scal
 DEFINE_INLINE_BUILTIN(Rboolean, _u3d_u3d, scalar_real_scalar_real_fx_none_ret_scalar_logical, double a, double b) {
   return FIR_CMP_REAL(a, ==, b);
 }
+// I,R→L
+DEFINE_INLINE_BUILTIN(Rboolean, _u3d_u3d, scalar_int_scalar_real_fx_none_ret_scalar_logical, int a, double b) {
+  return FIR_CMP_REAL(Fir_i2r(a), ==, b);
+}
+// R,I→L
+DEFINE_INLINE_BUILTIN(Rboolean, _u3d_u3d, scalar_real_scalar_int_fx_none_ret_scalar_logical, double a, int b) {
+  return FIR_CMP_REAL(a, ==, Fir_i2r(b));
+}
 // S,S→L
 DEFINE_INLINE_BUILTIN(Rboolean, _u3d_u3d, scalar_string_scalar_string_fx_none_ret_scalar_logical, char* a, char* b) {
   return FIR_CMP_STR(a, ==, b);
@@ -569,6 +577,14 @@ DEFINE_INLINE_BUILTIN(bool, _u3d_u3d, scalar_int_scalar_int_fx_none_ret_bool, in
 // R,R→B
 DEFINE_INLINE_BUILTIN(bool, _u3d_u3d, scalar_real_scalar_real_fx_none_ret_bool, double a, double b) {
   return a == b;
+}
+// I,R→B
+DEFINE_INLINE_BUILTIN(bool, _u3d_u3d, scalar_int_scalar_real_fx_none_ret_bool, int a, double b) {
+  return (double)a == b;
+}
+// R,I→B
+DEFINE_INLINE_BUILTIN(bool, _u3d_u3d, scalar_real_scalar_int_fx_none_ret_bool, double a, int b) {
+  return a == (double)b;
 }
 // S,S→B
 DEFINE_INLINE_BUILTIN(bool, _u3d_u3d, scalar_string_scalar_string_fx_none_ret_bool, char* a, char* b) {
@@ -790,6 +806,14 @@ DEFINE_INLINE_BUILTIN(Rboolean, _u21_u3d, scalar_int_scalar_int_fx_none_ret_scal
 DEFINE_INLINE_BUILTIN(Rboolean, _u21_u3d, scalar_real_scalar_real_fx_none_ret_scalar_logical, double a, double b) {
   return FIR_CMP_REAL(a, !=, b);
 }
+// I,R→L
+DEFINE_INLINE_BUILTIN(Rboolean, _u21_u3d, scalar_int_scalar_real_fx_none_ret_scalar_logical, int a, double b) {
+  return FIR_CMP_REAL(Fir_i2r(a), !=, b);
+}
+// R,I→L
+DEFINE_INLINE_BUILTIN(Rboolean, _u21_u3d, scalar_real_scalar_int_fx_none_ret_scalar_logical, double a, int b) {
+  return FIR_CMP_REAL(a, !=, Fir_i2r(b));
+}
 // S,S→L
 DEFINE_INLINE_BUILTIN(Rboolean, _u21_u3d, scalar_string_scalar_string_fx_none_ret_scalar_logical, char* a, char* b) {
   return FIR_CMP_STR(a, !=, b);
@@ -809,6 +833,14 @@ DEFINE_INLINE_BUILTIN(bool, _u21_u3d, scalar_int_scalar_int_fx_none_ret_bool, in
 // R,R→B
 DEFINE_INLINE_BUILTIN(bool, _u21_u3d, scalar_real_scalar_real_fx_none_ret_bool, double a, double b) {
   return a != b;
+}
+// I,R→B
+DEFINE_INLINE_BUILTIN(bool, _u21_u3d, scalar_int_scalar_real_fx_none_ret_bool, int a, double b) {
+  return (double)a != b;
+}
+// R,I→B
+DEFINE_INLINE_BUILTIN(bool, _u21_u3d, scalar_real_scalar_int_fx_none_ret_bool, double a, int b) {
+  return a != (double)b;
 }
 // S,S→B
 DEFINE_INLINE_BUILTIN(bool, _u21_u3d, scalar_string_scalar_string_fx_none_ret_bool, char* a, char* b) {
