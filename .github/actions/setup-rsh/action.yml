@@ -31,17 +31,39 @@ runs:
       shell: bash
       run: brew install llvm@17 grpc protobuf abseil xxhash pkg-config
 
+    # The installed package only depends on its sources, the protocol, and the GNU-R it's built
+    # against (keyed like `setup-gnur`'s cache). The dependencies above are still needed to load it.
+    - id: key
+      shell: bash
+      run: |
+        echo "value=${{ runner.os }}-rsh-$(git rev-parse HEAD:R)-${{ hashFiles('client/rsh/**', 'proto/**', 'tools/build-gnur.sh', 'Makefile') }}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore rsh
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: R/library/rsh
+        key: ${{ steps.key.outputs.value }}
+
+    # The tests refuse an `rsh` that's older than its sources (`EvalQuery#checkRshInstalled`), and
+    # the restored files have the times of the build that saved them.
+    - name: Mark the restored rsh as up to date
+      if: steps.cache.outputs.cache-hit == 'true'
+      shell: bash
+      run: find R/library/rsh -exec touch {} +
+
     - name: Generate the protocol's C++
+      if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: make -C proto
 
     - name: Build and install rsh (Linux)
-      if: runner.os == 'Linux'
+      if: runner.os == 'Linux' && steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: make -C client/rsh install
 
     - name: Build and install rsh (macOS)
-      if: runner.os == 'macOS'
+      if: runner.os == 'macOS' && steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
         LLVM_DIR="$(brew --prefix llvm@17)" LLVM_CONFIG="$(brew --prefix llvm@17)/bin/llvm-config" \
