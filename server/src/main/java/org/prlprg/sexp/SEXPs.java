@@ -5,10 +5,10 @@ import com.google.common.primitives.ImmutableDoubleArray;
 import com.google.common.primitives.ImmutableIntArray;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collector;
 import org.jspecify.annotations.Nullable;
 import org.prlprg.bc.Bc;
@@ -39,7 +39,7 @@ public final class SEXPs {
 
   public static final SpecialSymSXP MISSING_ARG = new SpecialSymSXP("missing");
 
-  private static final Map<String, RegSymSXP> SYMBOL_POOL = new HashMap<>();
+  private static final Map<String, RegSymSXP> SYMBOL_POOL = new ConcurrentHashMap<>();
 
   public static final RegSymSXP DOTS_SYMBOL = symbol("...");
   public static final RegSymSXP SUPER_ASSIGN = symbol("<<-");

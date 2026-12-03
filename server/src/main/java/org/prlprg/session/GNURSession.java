@@ -312,7 +312,7 @@ public class GNURSession implements RSession {
     return readFunTab();
   }
 
-  public static EnvSXP readLatestBaseEnv() {
+  public static synchronized EnvSXP readLatestBaseEnv() {
     if (LATEST_BASE_ENV == null) {
       try {
         LATEST_BASE_ENV =
@@ -330,7 +330,7 @@ public class GNURSession implements RSession {
     return LATEST_BASE_ENV;
   }
 
-  public static ImmutableMap<String, FunTabEntry> readFunTab() {
+  public static synchronized ImmutableMap<String, FunTabEntry> readFunTab() {
     if (FUN_TAB == null) {
       var funtabFileStream =
           Objects.requireNonNull(GNURSession.class.getResourceAsStream(R_FUN_TAB_FILE));
