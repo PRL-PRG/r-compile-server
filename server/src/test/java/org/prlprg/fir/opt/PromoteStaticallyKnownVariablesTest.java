@@ -786,6 +786,44 @@ class PromoteStaticallyKnownVariablesTest implements AbstractionOptimizationUnit
     assertFalse(run(abstraction), Printer.toString(abstraction));
   }
 
+  /// The shape of `b` in `bench_scalar_fib`: stored in an inner loop, and loaded after the outer
+  /// loop, where it's unbound if the outer loop never ran.
+  @Test
+  void variableLoadedWhereItIsMaybeBound_isPromotedInTheInnerLoop() {
+    var abstraction =
+        ParseUtil.parseAbstraction(
+            """
+            (cond:B, cond2:B, x:v1(I)) --> V {
+              mkenv;
+              goto H();
+            H():
+              if cond then Pre() else E();
+            Pre():
+              st y = <int 1>;
+              goto IH();
+            IH():
+              if cond2 then IB() else IExit();
+            IB():
+              st y = x;
+              goto IH();
+            IExit():
+              goto H();
+            E():
+              r: V = ld y;
+              popenv;
+              return r;
+            }
+            """);
+
+    assertTrue(run(abstraction), Printer.toString(abstraction));
+    var printed = Printer.toString(abstraction);
+    assertFalse(block(printed, "IB").contains("st y"), printed);
+    assertFalse(block(printed, "Pre").contains("st y"), printed);
+    assertTrue(block(printed, "E").contains("ld y"), "the load should stay:\n" + printed);
+    assertTrue(block(printed, "IExit").contains("st y"), "write-back at the exit:\n" + printed);
+    assertFalse(run(abstraction), "a second run should change nothing:\n" + printed);
+  }
+
   /// With a second environment (an inlined callee's), a store can go to a frame other than the one
   /// that holds the variable.
   @Test
