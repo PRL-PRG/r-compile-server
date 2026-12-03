@@ -115,9 +115,8 @@ public final class Builtins {
     registerBinaryMathBuiltin(interpreter, "+", Double::sum, x -> x);
     registerBinaryMathBuiltin(interpreter, "-", (a, b) -> a - b, x -> -x);
     registerBinaryMathBuiltin(interpreter, "*", (a, b) -> a * b, null);
-    // Only the generic versions (`builtins.fir` declares no others)
-    registerGenericBinaryMathBuiltin(interpreter, "%%", RMath::fmod, null);
-    registerGenericBinaryMathBuiltin(interpreter, "%/%", RMath::idiv, null);
+    registerBinaryMathBuiltin(interpreter, "%%", RMath::fmod, null);
+    registerBinaryMathBuiltin(interpreter, "%/%", RMath::idiv, null);
 
     // Binary math operators, to real
     registerBinaryMathToRealBuiltin(interpreter, "/", (a, b) -> a / b);

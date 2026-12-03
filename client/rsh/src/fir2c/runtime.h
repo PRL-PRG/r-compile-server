@@ -5,6 +5,7 @@
 
 #include "../common2c/rsh_utils.h"
 #include <stdarg.h>
+#include <float.h>
 #include <stdbool.h>
 
 #ifdef __cplusplus

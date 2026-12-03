@@ -406,6 +406,63 @@ DEFINE_INLINE_BUILTIN(double, _u2f, scalar_real_scalar_int_fx_none_ret_scalar_re
   return a / Fir_i2r(b);
 }
 
+// === %% and %/% ===
+// GNU-R's `myfmod` and `myfloor` (`arithmetic.c`).
+static inline double Fir_fmod(double x1, double x2) {
+  if (x2 == 0.0) return R_NaN;
+  if (fabs(x2) * LDBL_EPSILON > 1 && R_FINITE(x1) && fabs(x1) <= fabs(x2)) {
+    return fabs(x1) == fabs(x2) ? 0 : (x1 < 0 && x2 > 0) || (x2 < 0 && x1 > 0) ? x1 + x2 : x1;
+  }
+  double q = x1 / x2;
+  if (R_FINITE(q) && fabs(q) * LDBL_EPSILON > 1)
+    Rf_warning("probable complete loss of accuracy in modulus");
+  long double tmp = (long double)x1 - floor(q) * (long double)x2;
+  return (double)(tmp - floorl(tmp / x2) * x2);
+}
+
+static inline double Fir_fdiv(double x1, double x2) {
+  double q = x1 / x2;
+  if (x2 == 0.0 || fabs(q) * LDBL_EPSILON > 1 || !R_FINITE(q)) return q;
+  if (fabs(q) < 1) return q < 0 ? -1 : (x1 < 0 && x2 > 0) || (x1 > 0 && x2 < 0) ? -1 : 0;
+  long double tmp = (long double)x1 - floor(q) * (long double)x2;
+  return (double)(floor(q) + floorl(tmp / x2));
+}
+
+// I%%I→I
+DEFINE_INLINE_BUILTIN(int, _u25_u25, scalar_int_scalar_int_fx_none_ret_scalar_int, int a, int b) {
+  if (a == NA_INTEGER || b == NA_INTEGER || b == 0) return NA_INTEGER;
+  return a >= 0 && b > 0 ? a % b : (int)Fir_fmod(a, b);
+}
+// R%%R→R
+DEFINE_INLINE_BUILTIN(double, _u25_u25, scalar_real_scalar_real_fx_none_ret_scalar_real, double a, double b) {
+  return Fir_fmod(a, b);
+}
+// I%%R→R
+DEFINE_INLINE_BUILTIN(double, _u25_u25, scalar_int_scalar_real_fx_none_ret_scalar_real, int a, double b) {
+  return Fir_fmod(Fir_i2r(a), b);
+}
+// R%%I→R
+DEFINE_INLINE_BUILTIN(double, _u25_u25, scalar_real_scalar_int_fx_none_ret_scalar_real, double a, int b) {
+  return Fir_fmod(a, Fir_i2r(b));
+}
+// I%/%I→I
+DEFINE_INLINE_BUILTIN(int, _u25_u2f_u25, scalar_int_scalar_int_fx_none_ret_scalar_int, int a, int b) {
+  if (a == NA_INTEGER || b == NA_INTEGER || b == 0) return NA_INTEGER;
+  return (int)floor((double)a / (double)b);
+}
+// R%/%R→R
+DEFINE_INLINE_BUILTIN(double, _u25_u2f_u25, scalar_real_scalar_real_fx_none_ret_scalar_real, double a, double b) {
+  return Fir_fdiv(a, b);
+}
+// I%/%R→R
+DEFINE_INLINE_BUILTIN(double, _u25_u2f_u25, scalar_int_scalar_real_fx_none_ret_scalar_real, int a, double b) {
+  return Fir_fdiv(Fir_i2r(a), b);
+}
+// R%/%I→R
+DEFINE_INLINE_BUILTIN(double, _u25_u2f_u25, scalar_real_scalar_int_fx_none_ret_scalar_real, double a, int b) {
+  return Fir_fdiv(a, Fir_i2r(b));
+}
+
 // === < ===
 // I<I→L
 DEFINE_INLINE_BUILTIN(Rboolean, _u3c, scalar_int_scalar_int_fx_none_ret_scalar_logical, int a, int b) {
