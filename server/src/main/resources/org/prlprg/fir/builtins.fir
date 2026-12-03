@@ -197,16 +197,22 @@ fun `==`(lhs, rhs) {
   (lhs:v1(L), rhs:v1(L)) --> v1(L) { ... }
   (lhs:v1(I), rhs:v1(I)) --> v1(L) { ... }
   (lhs:v1(R), rhs:v1(R)) --> v1(L) { ... }
+  (lhs:v1(I), rhs:v1(R)) --> v1(L) { ... }
+  (lhs:v1(R), rhs:v1(I)) --> v1(L) { ... }
   (lhs:v1(S), rhs:v1(S)) --> v1(L) { ... }
   (lhs:*@!, rhs:*@!) --> L { ... }
   (lhs:*@!, rhs:*@!) --> B { ... }
   (lhs:L, rhs:L) --> L { ... }
   (lhs:I, rhs:I) --> L { ... }
   (lhs:R, rhs:R) --> L { ... }
+  (lhs:I, rhs:R) --> L { ... }
+  (lhs:R, rhs:I) --> L { ... }
   (lhs:S, rhs:S) --> L { ... }
   (lhs:L, rhs:L) --> B { ... }
   (lhs:I, rhs:I) --> B { ... }
   (lhs:R, rhs:R) --> B { ... }
+  (lhs:I, rhs:R) --> B { ... }
+  (lhs:R, rhs:I) --> B { ... }
   (lhs:S, rhs:S) --> B { ... }
 }
 
@@ -219,16 +225,22 @@ fun `!=`(lhs, rhs) {
   (lhs:v1(L), rhs:v1(L)) --> v1(L) { ... }
   (lhs:v1(I), rhs:v1(I)) --> v1(L) { ... }
   (lhs:v1(R), rhs:v1(R)) --> v1(L) { ... }
+  (lhs:v1(I), rhs:v1(R)) --> v1(L) { ... }
+  (lhs:v1(R), rhs:v1(I)) --> v1(L) { ... }
   (lhs:v1(S), rhs:v1(S)) --> v1(L) { ... }
   (lhs:*@!, rhs:*@!) --> L { ... }
   (lhs:*@!, rhs:*@!) --> B { ... }
   (lhs:L, rhs:L) --> L { ... }
   (lhs:I, rhs:I) --> L { ... }
   (lhs:R, rhs:R) --> L { ... }
+  (lhs:I, rhs:R) --> L { ... }
+  (lhs:R, rhs:I) --> L { ... }
   (lhs:S, rhs:S) --> L { ... }
   (lhs:L, rhs:L) --> B { ... }
   (lhs:I, rhs:I) --> B { ... }
   (lhs:R, rhs:R) --> B { ... }
+  (lhs:I, rhs:R) --> B { ... }
+  (lhs:R, rhs:I) --> B { ... }
   (lhs:S, rhs:S) --> B { ... }
 }
 
