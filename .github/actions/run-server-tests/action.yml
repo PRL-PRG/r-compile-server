@@ -1,0 +1,46 @@
+name: Run the server's tests
+description: >-
+  Run one shard of the server's tests, and upload its Surefire reports. GNU-R and
+  rsh must already be set up.
+
+inputs:
+  tests:
+    description: >-
+      The Surefire `-Dtest` selection to run. When it's empty, run every test
+      class except the ones `SHARDED_TESTS` (an environment variable: paths of
+      test classes, relative to `server/src/test/java`, separated by spaces)
+      lists, and the static analyses.
+    required: false
+    default: ""
+  artifact-name:
+    description: The name of the artifact to upload the Surefire reports to.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Run tests
+      shell: bash
+      working-directory: server
+      env:
+        TESTS: ${{ inputs.tests }}
+      run: |
+        if [ -n "$TESTS" ]; then
+          ./mvnw --batch-mode --update-snapshots test "-Dtest=$TESTS"
+        else
+          # `-Dsurefire.excludesFile` keeps Surefire's default includes; `-Dtest='!...'` would
+          # replace them with every class, `Benchmark`s included.
+          tr ' ' '\n' <<<"$SHARDED_TESTS" > "$RUNNER_TEMP/sharded-tests.txt"
+          ./mvnw --batch-mode --update-snapshots verify \
+            "-Dsurefire.excludesFile=$RUNNER_TEMP/sharded-tests.txt"
+        fi
+
+    # The reports have each test's time, which is what to balance the shards by.
+    - name: Upload Surefire reports
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: server/target/surefire-reports/*.xml
+        retention-days: 14
+        if-no-files-found: ignore
