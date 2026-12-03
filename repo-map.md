@@ -433,6 +433,7 @@ Paths are from the repository root. Keep this file current when you add, move, o
 - `SpecializeLocalPromise.java` — Marks promises local when feedback says they never escape.
 - `SpecializeNonReflectiveEnv.java` — Marks environments non-reflective when feedback says so and no symbol promise reaches an opaque callee.
 - `SpecializeOptimization.java` — Base class of the optimizations that replace one statement.
+- `SpecializeIntegerValue.java` — Converts an integer value written into a real vector into a real value.
 - `SpecializeRealIndex.java` — Converts a real subscript into an integer subscript.
 - `SpecializeSubscript.java` — Rewrites simple subscript calls into direct subscript reads and writes.
 - `StaticClosure.java` — Makes closures static when they can't observe their environment.

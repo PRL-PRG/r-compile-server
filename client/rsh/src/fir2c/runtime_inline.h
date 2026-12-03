@@ -974,6 +974,15 @@ DEFINE_INLINE_INTRINSIC(SEXP, realToIndex, vec_real_fx_none_ret_vec_int, SEXP va
   return res;
 }
 
+// === intToReal ===
+DEFINE_INLINE_INTRINSIC(double, intToReal, scalar_int_fx_none_ret_scalar_real, int value) {
+  return Fir_i2r(value);
+}
+
+DEFINE_INLINE_INTRINSIC(SEXP, intToReal, vec1_int_fx_none_ret_vec1_real, SEXP value) {
+  return Rf_ScalarReal(Fir_i2r(INTEGER(value)[0]));
+}
+
 // === real subscripts (coerce and forward) ===
 DEFINE_INLINE_BUILTIN(Rboolean, _u5b, vec_logical_borrowed_scalar_real_missing_missing_fx_none_ret_scalar_logical, SEXP x, double i, SEXP ddd, SEXP drop) {
   return Fir_ver_call__u5b_vec_logical_borrowed_scalar_int_missing_missing_fx_none_ret_scalar_logical(env, x, Fir_index_from_real(i), ddd, drop);

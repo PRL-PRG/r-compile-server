@@ -2781,6 +2781,22 @@ public final class Builtins {
         "realToIndex",
         sig(Type.SHARED_INTEGER_VECTOR, Effects.NONE, Type.SHARED_REAL_VECTOR),
         vector);
+
+    // The `intToReal` intrinsic that `SpecializeIntegerValue` inserts
+    interpreter.registerExternal(
+        "intToReal",
+        sig(Type.REAL, Effects.NONE, Type.INTEGER),
+        ExternalVersion.strict(
+            (_, _, args, _) ->
+                new Value.Real(RMath.fromInt(((Value.Int) args.getFirst()).value()))));
+    interpreter.registerExternal(
+        "intToReal",
+        sig(Type.BOXED_REAL, Effects.NONE, Type.BOXED_INTEGER),
+        ExternalVersion.strict(
+            (_, _, args, _) -> {
+              var ints = (IntSXP) args.getFirst().box();
+              return new Value.Sexp(SEXPs.real(RMath.fromInt(ints.get(0))));
+            }));
   }
 
   /// GNU-R's `as.integer` of a logical, integer, or real vector that isn't an object: each
