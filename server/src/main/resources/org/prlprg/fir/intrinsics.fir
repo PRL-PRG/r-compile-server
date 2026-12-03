@@ -54,6 +54,12 @@ fun realToIndex(r) {
   (r:v1(R)) --> v1(I) { ... }
   (r:v(R)) --> v(I) { ... }
 }
+# GNU-R's coercion of an integer to a real (`NA` to `NA`), for an integer value written into a real
+# vector (`SpecializeIntegerValue`).
+fun intToReal(r) {
+  (r:I) --> R { ... }
+  (r:v1(I)) --> v1(R) { ... }
+}
 fun box(r) {
   (r:L) --> v1(L) { ... }
   (r:I) --> v1(I) { ... }

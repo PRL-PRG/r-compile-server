@@ -33,6 +33,7 @@ import org.prlprg.fir.opt.specialize.OptimizeCallee;
 import org.prlprg.fir.opt.specialize.ResolveDynamicCallee;
 import org.prlprg.fir.opt.specialize.ResolveLoad;
 import org.prlprg.fir.opt.specialize.SpecializeEmptyDots;
+import org.prlprg.fir.opt.specialize.SpecializeIntegerValue;
 import org.prlprg.fir.opt.specialize.SpecializeLiteSpecial;
 import org.prlprg.fir.opt.specialize.SpecializeLocalPromise;
 import org.prlprg.fir.opt.specialize.SpecializeNonReflectiveEnv;
@@ -293,6 +294,7 @@ public class Optimizations {
                                             new ResolveLoad(),
                                             new SpecializeSubscript(),
                                             new SpecializeRealIndex(),
+                                            new SpecializeIntegerValue(),
                                             new SpecializeLiteSpecial(),
                                             new InlineInternalWrapper(),
                                             new ImproveSignatures())),
