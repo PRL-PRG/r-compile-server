@@ -25,10 +25,6 @@ on:
       - "client/rsh/inst/benchmarks/**"
   workflow_dispatch:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   build-images:
     name: Images
@@ -161,6 +157,12 @@ jobs:
     name: Benchmarks
     runs-on: self-hosted
     needs: test
+    # One benchmark run per ref at a time, and a newer one replaces the one waiting. This is on the
+    # job rather than the workflow because a self-hosted runner may not pick it up for a day, and
+    # meanwhile it would hold back the builds and tests of every later push.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-benchmarks-${{ matrix.bench_type }}
+      cancel-in-progress: false
     strategy:
       max-parallel: 1
       matrix:

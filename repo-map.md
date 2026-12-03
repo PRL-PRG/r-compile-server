@@ -15,6 +15,7 @@ Paths are from the repository root. Keep this file current when you add, move, o
 - `.githooks/pre-commit.sh` — Pre-commit hook (formatting).
 - `.devcontainer/` — Dev container (`Dockerfile`, `devcontainer.json`).
 - `.github/actions/setup-gnur/action.yml` — CI action: build the vendored GNU-R.
+- `.github/actions/run-server-tests/action.yml` — CI action: run a shard of the server's tests and upload its Surefire reports.
 - `.github/actions/setup-rsh/action.yml` — CI action: build and install `rsh`.
 - `.github/workflows/maven.yml` — CI: build and test the server.
 - `.github/workflows/rcp-benchmarks.yml` — CI: build rcp, run its tests and the benchmarks.

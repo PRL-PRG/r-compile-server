@@ -152,7 +152,7 @@ Tools that are automatically invoked by Makefiles and other code. Don't invoke d
 
 At `./.github/workflows`. Both workflows are gated on `paths`, so most changes run neither. Both can also be run manually via `workflow_dispatch`, which ignores `paths`.
 
-- `maven.yml` - builds and tests `./server`. Runs on `server/**`, which also covers the protocol buffers, since `make -C proto` copies them into `./server/src/main/protobuf`, on `proto/**` and `client/rsh/**`, since the tests build and install `rsh` (its headers are what the generated C is compiled against, and the FIŘ→C eval tests load the package).
+- `maven.yml` - builds and tests `./server`. Runs on `server/**`, which also covers the protocol buffers, since `make -C proto` copies them into `./server/src/main/protobuf`, on `proto/**` and `client/rsh/**`, since the tests build and install `rsh` (its headers are what the generated C is compiled against, and the FIŘ→C eval tests load the package). The tests run in parallel shards (a few snapshot test classes take nearly all the time); a test class that a shard selects by name must be listed in its `SHARDED_TESTS`.
 - `rcp-benchmarks.yml` - builds the rcp Docker images, runs rcp's test suites, and runs the benchmarks on a self-hosted runner. Runs on `client/rcp/**`, `R`, `tools/build-gnur.sh` (which builds the R it links against), and `client/rsh/inst/benchmarks/**` (the harness it drives). `R` is the submodule pointer: only the gitlink is tracked, so it's a plain path and not a `R/**` glob, which would never match.
 
 When editing these, note that a `paths` list can't be shared between a workflow's `push` and `pull_request` triggers, because GitHub Actions does not support YAML anchors -- keep the two copies in sync.
