@@ -2,4 +2,4 @@
 	path = R
 	url = https://github.com/PRL-PRG/r-compiler-server-gnur
 	ignore = untracked
-	branch = RSH-4-5-2
+	branch = RCS-4-5-2
