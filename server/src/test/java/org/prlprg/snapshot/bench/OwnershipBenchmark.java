@@ -1,5 +1,7 @@
 package org.prlprg.snapshot.bench;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.prlprg.examples.Example;
 import org.prlprg.examples.RExampleTest;
 import org.prlprg.snapshot.SnapshotStore;
@@ -11,6 +13,7 @@ public class OwnershipBenchmark {
   ///
   /// This takes minutes per example; narrow it with [org.prlprg.TestConfig#EXAMPLE_FILTER].
   @RExampleTest(benchmark = true)
+  @Execution(ExecutionMode.SAME_THREAD)
   void benchmarkOwnership(Example example, SnapshotStore store) {
     var output = store.verify(example, OwnershipBenchmarkQuery.INSTANCE);
 

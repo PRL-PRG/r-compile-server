@@ -6,7 +6,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.opentest4j.TestAbortedException;
 import org.prlprg.TestConfig;
@@ -16,16 +20,27 @@ import org.prlprg.util.Paths;
 
 /// Stores and manages snapshots for every [Example]/[Query] combination, in memory and on disk.
 ///
-/// Memory only holds the snapshots of the last example used: tests use one example at a time, and
-/// the snapshots of every example don't fit. Other snapshots are loaded from disk.
+/// Memory only holds the snapshots of the last example each thread used: a test uses one example
+/// at a time, and the snapshots of every example don't fit. Other snapshots are loaded from disk.
+/// Memory is per thread so that a test never gets an object another test is using (a test may
+/// modify what it loads, e.g. optimize a module).
+///
+/// Thread-safe. One thread at a time reads, computes or writes a snapshot on disk, so tests that
+/// need the same snapshot at once compute it once.
 public class SnapshotStore {
-  private final HashMap<Query<?>, HashMap<Example, SnapshotInMemory<?>>> snapshotsInMemory =
-      new HashMap<>();
-  private @Nullable Example exampleInMemory = null;
+  private final ThreadLocal<Memory> memory = ThreadLocal.withInitial(Memory::new);
 
   /// The snapshots this run saved to disk. They are loaded even if [TestConfig#IGNORE_SNAPSHOTS]
   /// matches their query, because it only ignores the snapshots of previous runs.
-  private final HashSet<Path> savedThisRun = new HashSet<>();
+  private final Set<Path> savedThisRun = ConcurrentHashMap.newKeySet();
+
+  /// The lock of each snapshot path that was used, which a thread holds while it reads, computes or
+  /// writes the snapshot there. Static because every store uses the same paths.
+  ///
+  /// A thread that holds a path's lock while it computes the snapshot takes the locks of the
+  /// snapshots that one depends on, so this doesn't deadlock as long as the dependencies between
+  /// queries have no cycle (a query that depends on itself would also recurse forever).
+  private static final ConcurrentHashMap<Path, ReentrantLock> LOCKS = new ConcurrentHashMap<>();
 
   public SnapshotStore() {}
 
@@ -221,15 +236,20 @@ public class SnapshotStore {
       return inMemory;
     }
 
-    // Try to load from disk. If so, save to memory
-    T onDisk = loadFromDisk(example, query);
-    if (onDisk != null) {
-      saveToMemory(onDisk, false, example, query);
-      return onDisk;
-    }
+    return withLock(
+        example,
+        query,
+        () -> {
+          // Try to load from disk. If so, save to memory
+          T onDisk = loadFromDisk(example, query);
+          if (onDisk != null) {
+            saveToMemory(onDisk, false, example, query);
+            return onDisk;
+          }
 
-    // Try to compute. If so, save to disk and memory
-    return computeAndSave(example, query);
+          // Try to compute. If so, save to disk and memory
+          return computeAndSave(example, query);
+        });
   }
 
   /// [#loadPath(Example, Query)], but returns `null` on failure.
@@ -246,24 +266,36 @@ public class SnapshotStore {
 
   /// Return the path of the snapshot of `query` for `example`.
   ///
+  /// Another thread that loads the same snapshot may rewrite it (e.g. if `query` is transient), so
+  /// when that can happen, use [#withPath(Example, Query, Function)].
+  ///
   /// @throws TestAbortedException if the example doesn't have a snapshot.
   /// @throws MissingSnapshotException if no snapshot exists and computation failed
   public <T> Path loadPath(Example example, Query<T> query) {
+    return withPath(example, query, path -> path);
+  }
+
+  /// [#loadPath(Example, Query)], then call `use` with the path while no other thread reads or
+  /// writes the snapshot.
+  public <T, R> R withPath(Example example, Query<T> query, Function<Path, R> use) {
     if (example.hasOption("", "dontSaveSnapshots")) {
       throw new TestAbortedException("Example has no snapshot");
     }
 
     var path = snapshotPath(example, query);
+    return withLock(
+        path,
+        () -> {
+          if (TestConfig.IGNORE_SNAPSHOTS.matcher(query.name()).matches() && Files.exists(path)) {
+            Files.deleteRecursively(path);
+          }
 
-    if (TestConfig.IGNORE_SNAPSHOTS.matcher(query.name()).matches() && Files.exists(path)) {
-      Files.deleteRecursively(path);
-    }
+          if (query.isTransient() || !isOnDisk(path) || !query.isComplete(path)) {
+            computeAndSave(example, query);
+          }
 
-    if (query.isTransient() || !isOnDisk(path) || !query.isComplete(path)) {
-      computeAndSave(example, query);
-    }
-
-    return path;
+          return use.apply(path);
+        });
   }
 
   /// Returns the path where `query`'s data is cached on-disk, without computing
@@ -299,12 +331,7 @@ public class SnapshotStore {
   }
 
   private <T> @Nullable T loadFromMemory(boolean isOracle, Example example, Query<T> query) {
-    useMemoryFor(example);
-    var querySnapshots = snapshotsInMemory.get(query);
-    if (querySnapshots == null) {
-      return null;
-    }
-    var snapshot = querySnapshots.get(example);
+    var snapshot = memory.get().of(example).get(query);
     if (snapshot == null) {
       return null;
     }
@@ -318,21 +345,14 @@ public class SnapshotStore {
   }
 
   private <T> void saveToMemory(T snapshot, boolean isOracle, Example example, Query<T> query) {
-    useMemoryFor(example);
-    snapshotsInMemory
-        .computeIfAbsent(query, _ -> new HashMap<>())
-        .put(example, new SnapshotInMemory<>(snapshot, isOracle));
-  }
-
-  /// Forget the snapshots in memory if they aren't `example`'s.
-  private void useMemoryFor(Example example) {
-    if (!example.equals(exampleInMemory)) {
-      snapshotsInMemory.clear();
-      exampleInMemory = example;
-    }
+    memory.get().of(example).put(query, new SnapshotInMemory<>(snapshot, isOracle));
   }
 
   private <T> @Nullable T loadFromDisk(Example example, Query<T> query) {
+    return withLock(example, query, () -> loadFromDiskLocked(example, query));
+  }
+
+  private <T> @Nullable T loadFromDiskLocked(Example example, Query<T> query) {
     var path = snapshotPath(example, query);
     if (TestConfig.IGNORE_SNAPSHOTS.matcher(query.name()).matches()
         && !savedThisRun.contains(path)) {
@@ -394,6 +414,16 @@ public class SnapshotStore {
   }
 
   private <T> void saveToDisk(T snapshot, Example example, Query<T> query) {
+    withLock(
+        example,
+        query,
+        () -> {
+          saveToDiskLocked(snapshot, example, query);
+          return null;
+        });
+  }
+
+  private <T> void saveToDiskLocked(T snapshot, Example example, Query<T> query) {
     var path = snapshotPath(example, query);
     Files.createDirectories(path.getParent());
 
@@ -407,6 +437,35 @@ public class SnapshotStore {
       }
 
       throw new RuntimeException("Failed to save " + query.name() + " snapshot for " + path, e);
+    }
+  }
+
+  private <R> R withLock(Example example, Query<?> query, Supplier<R> body) {
+    return withLock(snapshotPath(example, query), body);
+  }
+
+  private <R> R withLock(Path path, Supplier<R> body) {
+    var lock = LOCKS.computeIfAbsent(path, _ -> new ReentrantLock());
+    lock.lock();
+    try {
+      return body.get();
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /// The snapshots one thread has in memory: those of the last example it used.
+  private static final class Memory {
+    private @Nullable Example example = null;
+    private final HashMap<Query<?>, SnapshotInMemory<?>> snapshots = new HashMap<>();
+
+    /// The snapshots of `example`, forgetting those of another example.
+    HashMap<Query<?>, SnapshotInMemory<?>> of(Example example) {
+      if (!example.equals(this.example)) {
+        snapshots.clear();
+        this.example = example;
+      }
+      return snapshots;
     }
   }
 

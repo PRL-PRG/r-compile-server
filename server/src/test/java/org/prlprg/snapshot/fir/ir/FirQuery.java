@@ -10,11 +10,11 @@ import static org.prlprg.snapshot.bc2fir.BC2FirUtils.compile;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import junit.framework.AssertionFailedError;
@@ -60,18 +60,17 @@ public class FirQuery implements GenFirQuery {
       case "R" -> {
         // An unevaluated module doesn't report what it doesn't support until it's evaluated,
         // which is too late to skip the example.
-        var unsupported =
-            unsupportedExamples.computeIfAbsent(
-                example.rpath(),
-                _ -> {
-                  try {
-                    evaluated(example, store);
-                    return Optional.empty();
-                  } catch (BC2FirClosureCompilerUnsupportedException
-                      | BC2FirCFGCompilerUnsupportedException e) {
-                    return Optional.of(e);
-                  }
-                });
+        var unsupported = unsupportedExamples.get(example.rpath());
+        if (unsupported == null) {
+          try {
+            evaluated(example, store);
+            unsupported = Optional.empty();
+          } catch (BC2FirClosureCompilerUnsupportedException
+              | BC2FirCFGCompilerUnsupportedException e) {
+            unsupported = Optional.of(e);
+          }
+          unsupportedExamples.put(example.rpath(), unsupported);
+        }
         if (unsupported.isPresent()) {
           throw new SkipQueryException(name(), unsupported.get());
         }
@@ -99,7 +98,8 @@ public class FirQuery implements GenFirQuery {
   }
 
   /// Whether each R example (by path) has something BC->FIŘ doesn't support, and what.
-  private final Map<Path, Optional<RuntimeException>> unsupportedExamples = new HashMap<>();
+  private final Map<Path, Optional<RuntimeException>> unsupportedExamples =
+      new ConcurrentHashMap<>();
 
   /// Also cleans the evaluated bodies up, which BC->FIŘ leaves to whoever needs them clean: the
   /// checkers (below) and the printed snapshot.

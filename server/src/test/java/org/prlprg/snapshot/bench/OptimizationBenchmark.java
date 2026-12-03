@@ -1,5 +1,7 @@
 package org.prlprg.snapshot.bench;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.prlprg.examples.Example;
 import org.prlprg.examples.RExampleTest;
 import org.prlprg.snapshot.SnapshotStore;
@@ -13,6 +15,7 @@ public class OptimizationBenchmark {
   /// [org.prlprg.TestConfig#EXAMPLE_FILTER] and
   /// [org.prlprg.TestConfig#BENCHMARK_OPTIMIZATIONS].
   @RExampleTest(benchmark = true)
+  @Execution(ExecutionMode.SAME_THREAD)
   void benchmarkOptimizations(Example example, SnapshotStore store) {
     var output = store.verify(example, OptimizationBenchmarkQuery.INSTANCE);
 
