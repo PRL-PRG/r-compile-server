@@ -670,8 +670,11 @@ void Fir_dbg_string(const char* name, char* value);
 void Fir_dbg_boolean(const char* name, bool value);
 void Fir_dbg_signature(Fir_Signature signature);
 
+// Only clang has the warning; gcc would warn about the unknown pragmas, for each module it compiles.
+#ifdef __clang__
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wgnu-zero-variadic-macro-arguments"
+#endif
 
 // Native-type-returning versions (for scalar types, bool)
 #define DEFINE_INTRINSIC(ret, X, sig, ...)\
@@ -680,7 +683,9 @@ void Fir_dbg_signature(Fir_Signature signature);
 #define DEFINE_OVERRIDDEN_BUILTIN(ret, X, sig, ...)\
   ret Fir_ver_call_ ## X ## _ ## sig(SEXP env, ##__VA_ARGS__)
 
+#ifdef __clang__
 #pragma clang diagnostic pop
+#endif
 
 
 

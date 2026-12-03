@@ -5,8 +5,11 @@
 // subscript reads and writes, and the push and pop of an elided frame. They are `static inline`, so the C compiler inlines them into the
 // module instead of calling `runtime.o` or `rsh.so`. C only: `runtime.h` includes this at its end.
 
+// Only clang has the warning; gcc would warn about the unknown pragmas, for each module it compiles.
+#ifdef __clang__
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wgnu-zero-variadic-macro-arguments"
+#endif
 
 #define DEFINE_INLINE_INTRINSIC(ret, X, sig, ...)\
   static inline ret Fir_ver_call_ ## X ## _ ## sig(SEXP env, ##__VA_ARGS__)
@@ -14,7 +17,9 @@
 #define DEFINE_INLINE_BUILTIN(ret, X, sig, ...)\
   static inline ret Fir_ver_call_ ## X ## _ ## sig(SEXP env, ##__VA_ARGS__)
 
+#ifdef __clang__
 #pragma clang diagnostic pop
+#endif
 
 #define ASSERT(x, msg, ...) \
   if (!(x)) Rf_error("FIŘ internal assertion failed:\n  `" #x "`\n  " msg, ##__VA_ARGS__)
