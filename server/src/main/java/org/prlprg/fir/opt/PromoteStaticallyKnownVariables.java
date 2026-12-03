@@ -138,10 +138,12 @@ public final class PromoteStaticallyKnownVariables extends AbstractionOptimizati
       var dominanceFrontier = dominanceFrontier(dominatorTree);
 
       for (var candidate : collectCandidates(originAnalysis, hierarchy, loads).values()) {
-        var writeBack = !deoptsKeepTheBinding(candidate, originAnalysis, reachability);
+        var writeBack =
+            candidate.hasUnknownLoad()
+                || !deoptsKeepTheBinding(candidate, originAnalysis, reachability);
         if (writeBack
             && (!hasOneEnv()
-                || (loads.get(candidate.variable()).isEmpty()
+                || ((loads.get(candidate.variable()).isEmpty() || candidate.hasUnknownLoad())
                     && !storesLessOften(candidate, originAnalysis, loops)))) {
           continue;
         }
@@ -166,10 +168,10 @@ public final class PromoteStaticallyKnownVariables extends AbstractionOptimizati
           == 1;
     }
 
-    /// Whether a store of the store-only `candidate` is in a loop that contains no end of the
-    /// region where the variable is bound. Then [#rename] stores it back less often than the loop
-    /// stores it. After a promotion, each store is at an end of the region, so this stops the loop
-    /// in [#runWithoutRecording].
+    /// Whether a store of the store-only (or [Candidate#hasUnknownLoad]) `candidate` is in a loop
+    /// that contains no end of the region where the variable is bound. Then [#rename] stores it
+    /// back less often than the loop stores it. After a promotion, each store is at an end of the
+    /// region, so this stops the loop in [#runWithoutRecording].
     private boolean storesLessOften(
         Candidate candidate, OriginAnalysis originAnalysis, Loops loops) {
       var variable = candidate.variable();
@@ -278,6 +280,7 @@ public final class PromoteStaticallyKnownVariables extends AbstractionOptimizati
         OriginAnalysis originAnalysis, CfgHierarchy hierarchy, Loads loads) {
       var candidates = new LinkedHashMap<NamedVariable, Candidate>();
       var forbidden = new LinkedHashSet<NamedVariable>();
+      var unknownLoads = new LinkedHashSet<NamedVariable>();
 
       for (var someCfg : scope.streamCfgs().toList()) {
         for (var bb : someCfg.bbs()) {
@@ -318,7 +321,11 @@ public final class PromoteStaticallyKnownVariables extends AbstractionOptimizati
                 }
 
                 var origins = originAnalysis.getPossible(bb, i, variable);
-                if (origins.isEmpty()
+                if (origins.isEmpty() && loadType == LoadType.LOCAL_VAR) {
+                  // E.g. after a loop that may not have run: the load stays, see
+                  // [Candidate#hasUnknownLoad].
+                  unknownLoads.add(variable);
+                } else if (origins.isEmpty()
                     || origins.stream().anyMatch(origin -> !isPromotableOrigin(origin))
                     || (loadType == LoadType.LOCAL_FUN
                         && origins.stream().anyMatch(origin -> !isClosure(origin)))) {
@@ -346,6 +353,10 @@ public final class PromoteStaticallyKnownVariables extends AbstractionOptimizati
       }
 
       forbidden.forEach(candidates::remove);
+      unknownLoads.stream()
+          .map(candidates::get)
+          .filter(Objects::nonNull)
+          .forEach(Candidate::setHasUnknownLoad);
       // A symbol or language constant argument is evaluated in this environment by whatever
       // receives it (a GNU-R special gets `x[i]` as the symbols `x` and `i`), so it reads the
       // variable by name at runtime, with no load to rewrite. [Loads] records those alongside real
@@ -536,7 +547,7 @@ public final class PromoteStaticallyKnownVariables extends AbstractionOptimizati
           }
           current = null;
         }
-        current = rewriteStatement(bb, i, statement, variable, current, originAnalysis);
+        current = rewriteStatement(bb, i, statement, variable, current, writeBack, originAnalysis);
       }
       // E.g. after a `popenv`, where a store would go to the enclosing environment.
       if (unknownAtEnd) {
@@ -626,11 +637,17 @@ public final class PromoteStaticallyKnownVariables extends AbstractionOptimizati
         Statement statement,
         NamedVariable variable,
         @Nullable Argument current,
+        boolean writeBack,
         OriginAnalysis originAnalysis) {
       return switch (statement.expression()) {
         case Load(var loadType, var loaded)
             when loaded.equals(variable)
                 && (loadType == LoadType.LOCAL_VAR || loadType == LoadType.LOCAL_FUN) -> {
+          if (current == null && writeBack) {
+            // Outside the region where the variable is promoted, the environment has the binding
+            // (see [#writeBack]), so the load stays.
+            yield null;
+          }
           if (current == null) {
             throw new IllegalStateException(
                 "Missing promoted value for " + variable + " in " + bb.label());
@@ -752,6 +769,7 @@ public final class PromoteStaticallyKnownVariables extends AbstractionOptimizati
   private static final class Candidate {
     private final NamedVariable variable;
     private final LinkedHashSet<BB> storeBlocks = new LinkedHashSet<>();
+    private boolean hasUnknownLoad = false;
 
     private Candidate(NamedVariable variable) {
       this.variable = variable;
@@ -763,6 +781,18 @@ public final class PromoteStaticallyKnownVariables extends AbstractionOptimizati
 
     void addStore(BB bb) {
       storeBlocks.add(bb);
+    }
+
+    /// Whether a load of the variable has no known origin, e.g. after a loop that may not have run
+    /// (so the variable may be unbound, and the load reads an enclosing environment). The variable
+    /// is then promoted only where it's known, with its stores written back on the way out (see
+    /// [OnAbstraction#writeBack]), and the load stays.
+    boolean hasUnknownLoad() {
+      return hasUnknownLoad;
+    }
+
+    void setHasUnknownLoad() {
+      hasUnknownLoad = true;
     }
 
     Set<BB> storeBlocks() {
