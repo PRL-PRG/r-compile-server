@@ -14,11 +14,19 @@ import org.prlprg.util.Strings;
 /// run, or by another optimization (e.g. a [sequence][org.prlprg.fir.opt.sequence.Sequence]) as one
 /// of its sub-optimizations. Either way it's told which optimization is the top-level one, which is
 /// what a version it creates re-runs when it's evaluated later (see [LazyCopy]).
+///
+/// A run is on one thread, and other threads may run the same optimization at the same time (e.g.
+/// the compile server, for different modules), so the state of runs is per thread.
 public abstract class Optimization {
   private static final AtomicInteger NEXT_RUN_ID = new AtomicInteger(1);
 
-  private int runId = 0;
-  private int runDepth = 0;
+  private final ThreadLocal<RunState> runState = ThreadLocal.withInitial(RunState::new);
+
+  /// The state of the current thread's runs of an optimization as the top-level one.
+  private static final class RunState {
+    private int id = 0;
+    private int depth = 0;
+  }
 
   public String name() {
     return Strings.pascalCaseToCamelCase(getClass().getSimpleName());
@@ -29,17 +37,19 @@ public abstract class Optimization {
     return name();
   }
 
-  /// Identifies the run of this optimization as the top-level one that is in progress.
+  /// Identifies the run of this optimization as the top-level one that is in progress on the
+  /// current thread.
   ///
-  /// It changes both when such a run starts and when it ends, so two reads are equal iff no run
-  /// started or ended in between, e.g. iff a version is evaluated during the run that created it.
+  /// It changes both when such a run starts and when it ends, so two reads (on the same thread) are
+  /// equal iff no run started or ended in between, e.g. iff a version is evaluated during the run
+  /// that created it. Different runs have different ids, whatever their threads.
   public final int runId() {
-    return runId;
+    return runState.get().id;
   }
 
-  /// Whether this is running as the top-level optimization.
+  /// Whether this is running as the top-level optimization on the current thread.
   public final boolean isRunning() {
-    return runDepth > 0;
+    return runState.get().depth > 0;
   }
 
   /// Run as the top-level optimization. Returns `true` if it made progress.
@@ -81,16 +91,17 @@ public abstract class Optimization {
   }
 
   final boolean runAsTopLevel(BooleanSupplier run) {
-    var outerRunId = runId;
-    runId = NEXT_RUN_ID.getAndIncrement();
-    runDepth++;
+    var state = runState.get();
+    var outerRunId = state.id;
+    state.id = NEXT_RUN_ID.getAndIncrement();
+    state.depth++;
     try {
       return run.getAsBoolean();
     } finally {
-      runDepth--;
+      state.depth--;
       // A nested run hands the enclosing one its id back, so versions the enclosing run created
       // are still recognized as its own.
-      runId = runDepth == 0 ? NEXT_RUN_ID.getAndIncrement() : outerRunId;
+      state.id = state.depth == 0 ? NEXT_RUN_ID.getAndIncrement() : outerRunId;
     }
   }
 

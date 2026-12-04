@@ -12,6 +12,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import org.prlprg.AppConfig;
 import org.prlprg.service.RshCompiler;
 import org.prlprg.util.Files;
@@ -30,10 +32,13 @@ final class CompileCache {
   private static final Duration MAX_AGE = Duration.ofDays(7);
   private static boolean isPruned = false;
 
+  /// The lock of each entry that was used, which a thread holds while it checks or builds the
+  /// entry. Different entries are compiled at once.
+  private static final ConcurrentHashMap<Path, ReentrantLock> LOCKS = new ConcurrentHashMap<>();
+
   /// Compile `source` and `otherInputs` (e.g. objects) with `compiler` and `flags`, or reuse an
   /// earlier compilation, and return the output's path in the cache (which mustn't be modified).
-  static synchronized Path compile(
-      RshCompiler compiler, Path source, List<Path> otherInputs, List<String> flags)
+  static Path compile(RshCompiler compiler, Path source, List<Path> otherInputs, List<String> flags)
       throws IOException, InterruptedException, CCompilationException {
     prune();
 
@@ -47,6 +52,18 @@ final class CompileCache {
       key.putBytes(MoreFiles.asByteSource(input).hash(Hashing.sha256()).asBytes());
     }
     var entry = DIRECTORY.resolve(key.hash().toString());
+    var lock = LOCKS.computeIfAbsent(entry, _ -> new ReentrantLock());
+    lock.lock();
+    try {
+      return compile(compiler, source, otherInputs, flags, entry);
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  private static Path compile(
+      RshCompiler compiler, Path source, List<Path> otherInputs, List<String> flags, Path entry)
+      throws IOException, InterruptedException, CCompilationException {
     var output = entry.resolve("output");
     var depFile = entry.resolve("deps.d");
     var headersHashFile = entry.resolve("headers.sha256");
@@ -96,7 +113,7 @@ final class CompileCache {
     hasher.putInt(string.length()).putString(string, StandardCharsets.UTF_8);
   }
 
-  private static void prune() {
+  private static synchronized void prune() {
     if (isPruned) {
       return;
     }

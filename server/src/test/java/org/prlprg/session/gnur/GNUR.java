@@ -12,10 +12,12 @@ import org.prlprg.util.SingletonClass;
 public interface GNUR extends AutoCloseable {
   /// Lazily create the instance.
   static GNUR instance() {
-    if (RestartingGNURProcess.INSTANCE == null) {
-      RestartingGNURProcess.INSTANCE = new RestartingGNURProcess(new TestRSession());
+    synchronized (RestartingGNURProcess.class) {
+      if (RestartingGNURProcess.INSTANCE == null) {
+        RestartingGNURProcess.INSTANCE = new RestartingGNURProcess(new TestRSession());
+      }
+      return RestartingGNURProcess.INSTANCE;
     }
-    return RestartingGNURProcess.INSTANCE;
   }
 
   /// Lazily create the instance that runs compiled FIŘ code, with the `rsh` package (which
@@ -25,10 +27,18 @@ public interface GNUR extends AutoCloseable {
   /// standalone modules the other tests load (on Linux, they'd take over the same-named symbols
   /// in those).
   static GNUR rshInstance() {
-    if (RestartingGNURProcess.RSH_INSTANCE == null) {
-      RestartingGNURProcess.RSH_INSTANCE = new RestartingGNURProcess(new TestRSession());
+    synchronized (RestartingGNURProcess.class) {
+      if (RestartingGNURProcess.RSH_INSTANCE == null) {
+        RestartingGNURProcess.RSH_INSTANCE = new RestartingGNURProcess(new TestRSession());
+      }
+      return RestartingGNURProcess.RSH_INSTANCE;
     }
-    return RestartingGNURProcess.RSH_INSTANCE;
+  }
+
+  /// Return the processes the current thread uses to their pools, so that another thread can use
+  /// them. A thread that evaluates again gets a process again.
+  static void releaseCurrentThread() {
+    RestartingGNURProcess.release();
   }
 
   boolean isAlive();

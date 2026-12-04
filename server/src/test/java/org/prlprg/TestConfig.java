@@ -27,15 +27,16 @@ public class TestConfig extends Config {
   /// Seconds that one evaluation in the test GNU-R process may take. After that, the process is
   /// killed and the evaluation fails like an R crash, so one hung example doesn't hang the run.
   ///
-  /// This is **120** by default.
-  public static final int R_EVAL_TIMEOUT = INSTANCE.get("R_EVAL_TIMEOUT", 120);
+  /// This is **240** by default: examples run concurrently (see `junit-platform.properties`), so an
+  /// evaluation may take about twice as long as alone (`bench_real_flexclust`'s takes ~80 s alone).
+  public static final int R_EVAL_TIMEOUT = INSTANCE.get("R_EVAL_TIMEOUT", 240);
 
   /// Seconds that one example test (except a benchmark) may take. After that, it fails and the run
   /// continues (see [org.prlprg.examples.ExampleTimeout]). `0` disables the limit, e.g. to debug.
   ///
-  /// This is **300** by default: above [#R_EVAL_TIMEOUT], so a hung R evaluation fails through
+  /// This is **600** by default: above [#R_EVAL_TIMEOUT], so a hung R evaluation fails through
   /// that timeout (which restarts R) instead of this one (which abandons the thread talking to R).
-  public static final int EXAMPLE_TIMEOUT = INSTANCE.get("EXAMPLE_TIMEOUT", 300);
+  public static final int EXAMPLE_TIMEOUT = INSTANCE.get("EXAMPLE_TIMEOUT", 600);
 
   /// A regex, matched against
   /// [org.prlprg.fir.opt.Optimizations#individualOptimizationNames()]. Selects the optimizations

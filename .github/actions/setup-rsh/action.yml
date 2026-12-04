@@ -16,32 +16,73 @@ description: >-
 runs:
   using: composite
   steps:
+    # The mirror is sometimes very slow (once 8 and once 21 minutes instead of ~20 seconds), so the
+    # downloaded packages are cached; apt downloads only what the cache doesn't have. A new cache
+    # each month, because a cache with a key is never updated, and the packages get updates.
+    - id: month
+      if: runner.os == 'Linux'
+      shell: bash
+      run: echo "value=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the downloaded packages (Linux)
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ~/apt-archives
+        key: ${{ runner.os }}-${{ runner.arch }}-rsh-apt-${{ hashFiles('.github/actions/setup-rsh/action.yml') }}-${{ steps.month.outputs.value }}
+        restore-keys: ${{ runner.os }}-${{ runner.arch }}-rsh-apt-
+
     - name: Install dependencies (Linux)
       if: runner.os == 'Linux'
       shell: bash
       run: |
+        mkdir -p ~/apt-archives/partial
         sudo apt-get update
-        sudo apt-get install -y \
+        sudo apt-get install -y -o Dir::Cache::Archives="$HOME/apt-archives" \
           llvm-17 llvm-17-dev clang-17 \
           libgrpc++-dev protobuf-compiler protobuf-compiler-grpc libprotobuf-dev \
           libabsl-dev libxxhash-dev pkg-config
+        # So the cache action can read them.
+        sudo chown -R "$USER" ~/apt-archives
 
     - name: Install dependencies (macOS)
       if: runner.os == 'macOS'
       shell: bash
       run: brew install llvm@17 grpc protobuf abseil xxhash pkg-config
 
+    # The installed package only depends on its sources, the protocol, and the GNU-R it's built
+    # against (keyed like `setup-gnur`'s cache). The dependencies above are still needed to load it.
+    - id: key
+      shell: bash
+      run: |
+        echo "value=${{ runner.os }}-rsh-$(git rev-parse HEAD:R)-${{ hashFiles('client/rsh/**', 'proto/**', 'tools/build-gnur.sh', 'Makefile') }}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore rsh
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: R/library/rsh
+        key: ${{ steps.key.outputs.value }}
+
+    # The tests refuse an `rsh` that's older than its sources (`EvalQuery#checkRshInstalled`), and
+    # the restored files have the times of the build that saved them.
+    - name: Mark the restored rsh as up to date
+      if: steps.cache.outputs.cache-hit == 'true'
+      shell: bash
+      run: find R/library/rsh -exec touch {} +
+
     - name: Generate the protocol's C++
+      if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: make -C proto
 
     - name: Build and install rsh (Linux)
-      if: runner.os == 'Linux'
+      if: runner.os == 'Linux' && steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: make -C client/rsh install
 
     - name: Build and install rsh (macOS)
-      if: runner.os == 'macOS'
+      if: runner.os == 'macOS' && steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
         LLVM_DIR="$(brew --prefix llvm@17)" LLVM_CONFIG="$(brew --prefix llvm@17)/bin/llvm-config" \

@@ -5,12 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.prlprg.fir.check.Checker.checkAll;
 import static org.prlprg.fir.opt.Cleanup.cleanup;
 
-import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import org.jspecify.annotations.Nullable;
 import org.prlprg.examples.Example;
 import org.prlprg.examples.SexpResult.Error;
 import org.prlprg.examples.SexpResult.Ok;
@@ -33,20 +32,33 @@ public record OptimizedFirQuery(Optimization optimization) implements GenFirQuer
   /// The feedback each module this computed was optimized with, which is also what its unevaluated
   /// versions are optimized with when they're evaluated.
   ///
-  /// Only for the modules of the last example, because tests use one example at a time. A weak map
-  /// doesn't free anything, because each feedback refers to its module.
-  private static final Map<Module, MockModuleFeedback> FEEDBACKS =
-      Collections.synchronizedMap(new HashMap<>());
-
-  private static @Nullable Example feedbacksExample = null;
+  /// Only for the modules of the last examples, because a test uses one example at a time, so
+  /// there are at most as many examples in use as tests that run at once. A weak map doesn't free
+  /// anything, because each feedback refers to its module.
+  ///
+  /// Guarded by itself.
+  private static final LinkedHashMap<Example, Map<Module, MockModuleFeedback>> FEEDBACKS =
+      new LinkedHashMap<>() {
+        @Override
+        protected boolean removeEldestEntry(
+            Map.Entry<Example, Map<Module, MockModuleFeedback>> eldest) {
+          return size() > 4 * Runtime.getRuntime().availableProcessors();
+        }
+      };
 
   /// The feedback `module`, which this query computed, is optimized with.
   ///
   /// Record into it (instead of into a new feedback) so that the versions evaluated later are
   /// optimized with what was recorded until then.
   public static MockModuleFeedback feedbackOf(Module module) {
-    return Objects.requireNonNull(
-        FEEDBACKS.get(module), "module wasn't computed by an `OptimizedFirQuery`");
+    synchronized (FEEDBACKS) {
+      return FEEDBACKS.values().stream()
+          .map(feedbacks -> feedbacks.get(module))
+          .filter(Objects::nonNull)
+          .findFirst()
+          .orElseThrow(
+              () -> new NullPointerException("module wasn't computed by an `OptimizedFirQuery`"));
+    }
   }
 
   @Override
@@ -168,11 +180,13 @@ public record OptimizedFirQuery(Optimization optimization) implements GenFirQuer
     }
 
     synchronized (FEEDBACKS) {
-      if (!example.equals(feedbacksExample)) {
-        FEEDBACKS.clear();
-        feedbacksExample = example;
+      // Removed and put again, so that it's the newest example.
+      var feedbacks = FEEDBACKS.remove(example);
+      if (feedbacks == null) {
+        feedbacks = new HashMap<>();
       }
-      FEEDBACKS.put(module, feedback);
+      feedbacks.put(module, feedback);
+      FEEDBACKS.put(example, feedbacks);
     }
     return module;
   }

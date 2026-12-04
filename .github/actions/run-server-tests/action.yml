@@ -9,7 +9,7 @@ inputs:
       The Surefire `-Dtest` selection to run. When it's empty, run every test
       class except the ones `SHARDED_TESTS` (an environment variable: paths of
       test classes, relative to `server/src/test/java`, separated by spaces)
-      lists, and the static analyses.
+      lists (if any), and the static analyses.
     required: false
     default: ""
   artifact-name:
@@ -30,7 +30,7 @@ runs:
         else
           # `-Dsurefire.excludesFile` keeps Surefire's default includes; `-Dtest='!...'` would
           # replace them with every class, `Benchmark`s included.
-          tr ' ' '\n' <<<"$SHARDED_TESTS" > "$RUNNER_TEMP/sharded-tests.txt"
+          tr ' ' '\n' <<<"$SHARDED_TESTS" | grep . > "$RUNNER_TEMP/sharded-tests.txt" || true
           ./mvnw --batch-mode --update-snapshots verify \
             "-Dsurefire.excludesFile=$RUNNER_TEMP/sharded-tests.txt"
         fi

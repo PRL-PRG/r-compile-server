@@ -78,7 +78,7 @@ public class TestRSession implements RSession {
   }
 
   @Override
-  public NamespaceEnvSXP baseNamespace() {
+  public synchronized NamespaceEnvSXP baseNamespace() {
     if (baseNamespace == null) {
       bootstrapBase();
     }
@@ -181,7 +181,7 @@ public class TestRSession implements RSession {
   }
 
   @Override
-  public ImmutableMap<String, FunTabEntry> RFunTab() {
+  public synchronized ImmutableMap<String, FunTabEntry> RFunTab() {
     if (rFunTab == null) {
       rFunTab = GNURSession.readFunTab();
     }

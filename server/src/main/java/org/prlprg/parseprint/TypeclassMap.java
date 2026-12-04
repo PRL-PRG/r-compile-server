@@ -13,6 +13,7 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.jspecify.annotations.Nullable;
 import org.prlprg.util.Classes;
 import org.prlprg.util.InvalidAnnotationError;
@@ -184,8 +185,10 @@ class TypeclassMap<A extends Annotation, M extends TypeclassMethod> {
   private final Map<Class<?>, Map<Class<?>, M>> methods = new HashMap<>();
   private final Set<Class<?>> registeredObjectClasses = new HashSet<>();
   private final Set<Class<?>> registeredContextClasses = new HashSet<>();
-  // So we only have to resolve a specific object and context class once.
-  private final Map<Pair<Class<?>, Class<?>>, Optional<M>> memoizedLookups = new HashMap<>();
+  // So we only have to resolve a specific object and context class once. Concurrent so that a
+  // memoized lookup doesn't take the lock; everything else is guarded by `this`.
+  private final Map<Pair<Class<?>, Class<?>>, Optional<M>> memoizedLookups =
+      new ConcurrentHashMap<>();
 
   public TypeclassMap(Class<A> annotationClass, TypeclassMethodLoader<A, M> loader) {
     this.annotationClass = annotationClass;
@@ -245,8 +248,20 @@ class TypeclassMap<A extends Annotation, M extends TypeclassMethod> {
    */
   public @Nullable M lookup(Class<?> clazz, Class<?> contextClass) {
     var args = Pair.<Class<?>, Class<?>>of(clazz, contextClass);
-    if (memoizedLookups.containsKey(args)) {
-      return memoizedLookups.get(args).orElse(null);
+    var memoized = memoizedLookups.get(args);
+    if (memoized != null) {
+      return memoized.orElse(null);
+    }
+    synchronized (this) {
+      return lookupAndMemoize(args, clazz, contextClass);
+    }
+  }
+
+  private @Nullable M lookupAndMemoize(
+      Pair<Class<?>, Class<?>> args, Class<?> clazz, Class<?> contextClass) {
+    var memoized = memoizedLookups.get(args);
+    if (memoized != null) {
+      return memoized.orElse(null);
     }
 
     // We *must* use the boxed version
@@ -291,7 +306,7 @@ class TypeclassMap<A extends Annotation, M extends TypeclassMethod> {
   // endregion lookup
 
   // region register
-  public void registerBuiltins(Class<?> classContainingBuiltins) {
+  public synchronized void registerBuiltins(Class<?> classContainingBuiltins) {
     for (var method : classContainingBuiltins.getDeclaredMethods()) {
       if (!method.isAnnotationPresent(annotationClass)) {
         continue;

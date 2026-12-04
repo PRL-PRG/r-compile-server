@@ -81,17 +81,6 @@ jobs:
         with:
           build: "true"
 
-  gnur-macos:
-    name: GNU-R (macOS)
-    runs-on: macos-latest
-
-    steps:
-      - uses: actions/checkout@v5
-      - name: Build and cache GNU-R
-        uses: ./.github/actions/setup-gnur
-        with:
-          build: "true"
-
   artifact:
     runs-on: ubuntu-latest
     needs: gnur-linux
@@ -187,26 +176,16 @@ jobs:
   # rather than ~4 GB, and it shares that with the R process and the C compiler these tests spawn.
   # Skip every benchmark here, not just the runaway ones above: they're the examples with by far the
   # largest snapshots (all of them together are ~79% of the bytes, against a 4 MB ceiling for
-  # everything else), and they're covered on Linux. Without them, the shards can be bigger.
+  # everything else), and they're covered on Linux.
+  #
+  # One job, which also builds GNU-R: macOS runners are scarce (a job may wait minutes for one, or
+  # never get one), and without the benchmarks the tests take ~15 minutes on one.
   test-macos:
-    name: Test (macOS, ${{ matrix.name }})
+    name: Test (macOS)
     runs-on: macos-latest
-    needs: gnur-macos
     env:
       EXAMPLE_FILTER: "(?!stdlib_|bench_).*"
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: FirAfterOpt2CTest
-            id: fir-after-opt-2c
-            tests: "FirAfterOpt2CTest"
-          - name: InterpretTest, InterpretAfterOptTest
-            id: interpret
-            tests: "InterpretTest, InterpretAfterOptTest"
-          - name: rest, static analyses
-            id: rest
-            tests: ""
+      SHARDED_TESTS: ""
 
     steps:
       - uses: actions/checkout@v5
@@ -218,10 +197,11 @@ jobs:
           cache: maven
       - name: Set up GNU-R
         uses: ./.github/actions/setup-gnur
+        with:
+          build: "true"
       - name: Set up rsh
         uses: ./.github/actions/setup-rsh
       - name: Run tests
         uses: ./.github/actions/run-server-tests
         with:
-          tests: ${{ matrix.tests }}
-          artifact-name: surefire-reports-macos-${{ matrix.id }}
+          artifact-name: surefire-reports-macos

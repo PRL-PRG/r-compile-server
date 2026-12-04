@@ -153,8 +153,15 @@ public record EvalQuery(CompiledModuleQuery moduleQuery, int stubThreshold)
       checkRshInstalled();
     }
     var R = isStandalone ? GNUR.instance() : GNUR.rshInstance();
-    var modulePath = store.loadPath(example, evalQuery);
+    // Hold the module's snapshot while R runs it, so another thread doesn't rewrite it meanwhile.
+    return store.withPath(
+        example,
+        evalQuery,
+        modulePath -> run(example, R, modulePath, runs, stubThreshold, definitions));
+  }
 
+  private static Run run(
+      Example example, GNUR R, Path modulePath, int runs, int stubThreshold, String definitions) {
     // What the compile server has of the module, if it's connected (it isn't standalone).
     var idPath = modulePath.resolve("id.txt");
     var moduleId = Files.exists(idPath) ? Files.readString(idPath) : "";

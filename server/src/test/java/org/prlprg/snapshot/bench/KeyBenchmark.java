@@ -1,5 +1,7 @@
 package org.prlprg.snapshot.bench;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.prlprg.examples.Example;
 import org.prlprg.examples.RExampleTest;
 import org.prlprg.snapshot.SnapshotStore;
@@ -12,26 +14,31 @@ import org.prlprg.snapshot.SnapshotStore;
 @SuppressWarnings("NewClassNamingConvention")
 public class KeyBenchmark {
   @RExampleTest(benchmark = true)
+  @Execution(ExecutionMode.SAME_THREAD)
   void benchmarkCopyElision(Example example, SnapshotStore store) {
     benchmark(example, store, KeyBenchmarkQuery.COPY_ELISION);
   }
 
   @RExampleTest(benchmark = true)
+  @Execution(ExecutionMode.SAME_THREAD)
   void benchmarkVariableElision(Example example, SnapshotStore store) {
     benchmark(example, store, KeyBenchmarkQuery.VARIABLE_ELISION);
   }
 
   @RExampleTest(benchmark = true)
+  @Execution(ExecutionMode.SAME_THREAD)
   void benchmarkPromiseInlining(Example example, SnapshotStore store) {
     benchmark(example, store, KeyBenchmarkQuery.PROMISE_INLINING);
   }
 
   @RExampleTest(benchmark = true)
+  @Execution(ExecutionMode.SAME_THREAD)
   void benchmarkScalarUnboxing(Example example, SnapshotStore store) {
     benchmark(example, store, KeyBenchmarkQuery.SCALAR_UNBOXING);
   }
 
   @RExampleTest(benchmark = true)
+  @Execution(ExecutionMode.SAME_THREAD)
   void benchmarkContextualDispatch(Example example, SnapshotStore store) {
     benchmark(example, store, KeyBenchmarkQuery.CONTEXTUAL_DISPATCH);
   }
