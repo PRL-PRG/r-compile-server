@@ -245,6 +245,7 @@ as _strict_: the version forces it on every path.
             sem($kw("prom-")tt("<")t space fx#h(0pt)tt(">")tt("{") body tt("}")$),
             sem($kw("prom")tt("<")t space fx#h(0pt)tt(">")tt("[<")sexp#h(0pt)tt(">]")tt("{") body tt("}")$),
             sem($kw("prom-")tt("<")t space fx#h(0pt)tt(">")tt("[<")sexp#h(0pt)tt(">]")tt("{") body tt("}")$),
+            sem($kw("prom=")tt("<")t space fx#h(0pt)tt(">")tt("[<")sexp#h(0pt)tt(">]")tt("{") body tt("}")$),
             $kw("force") a alt #sem($kw("force?") a$)$,
             $kw("dup") a$,
             $a kw("as") t$,
@@ -295,7 +296,8 @@ The expressions, in the order of @syn-body:
 - $kw("prom")tt("<")t space fx#h(0pt)tt(">")tt("{") body tt("}")$ creates a promise whose body returns
   a $t$ with effects $fx$. The body is a CFG in the enclosing version's register namespace.
   $kw("prom-")$ marks the promise _local_: it's speculated not to escape its stack frame, so it
-  may read registers defined outside it.
+  may read registers defined outside it. $kw("prom=")$ marks the promise _eager_: it's created
+  already evaluated, and its body only returns a register defined outside it or a constant.
 - $kw("force") a$ forces a promise; $kw("force?") a$ forces $a$ if it's a promise and is a no-op
   otherwise. $kw("dup") a$ copies a vector. $a kw("as") t$ casts.
 - The $tt("?")$ forms are _assumptions_: no-ops when evaluated, checked at the next

@@ -146,7 +146,7 @@ public final class InferEffects implements Analysis {
           case Call _ -> true;
           case Force _ ->
               !(statement.arg(0).variable() instanceof AssigneeOf promise
-                  && promise.statement().expression() instanceof Promise(_, _, var code, _, _)
+                  && promise.statement().expression() instanceof Promise(_, _, var code, _, _, _)
                   && !maySignal(code));
           case Load(var loadType, _) -> loadType != LoadType.BASE_FUN;
           default -> false;

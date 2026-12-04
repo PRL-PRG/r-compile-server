@@ -67,6 +67,7 @@ import org.prlprg.util.Streams;
 ///
 /// Specifically, inlines every promise that is:
 /// - Non-effectful
+/// - Not [eager][Promise#eager] (its body stays, see [Promise#wrappedValue()])
 /// - Free of `deopt` branches, whose positions only mean something inside the promise's own code
 ///   object
 /// - Singly-used
@@ -162,9 +163,10 @@ public final class StrictifyPromise extends AbstractionOptimization {
             continue;
           }
 
-          // Must be a non-effectful Promise
+          // Must be a non-effectful, non-eager Promise
           if (!(promiseDefStmt.expression()
-                  instanceof Promise(var valueType, var effects, var code, _, _))
+                  instanceof Promise(var valueType, var effects, var code, _, _, var eager))
+              || eager
               || effects.impure()) {
             continue;
           }
@@ -357,7 +359,7 @@ public final class StrictifyPromise extends AbstractionOptimization {
     if (!(arg instanceof Read(var reg))
         || !(reg instanceof AssigneeOf assignee)
         || reg.uses().size() != 1
-        || !(assignee.statement().expression() instanceof Promise(_, _, var code, _, var expr))
+        || !(assignee.statement().expression() instanceof Promise(_, _, var code, _, var expr, _))
         || code.bbs().size() != 1) {
       return null;
     }

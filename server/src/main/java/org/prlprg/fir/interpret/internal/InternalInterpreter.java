@@ -2058,14 +2058,17 @@ public final class InternalInterpreter implements Interpreter {
   /// Returns a [PromSXP] wrapping the [Promise], which can be forced by the interpreter.
   ///
   /// The [PromSXP]'s code is the promise's source expression, or the wrapped value (see
-  /// [Promise#wrappedValue()]), or else a stub that [#isPromiseCodeStub(SEXP)] recognizes.
+  /// [Promise#wrappedValue()]), or else a stub that [#isPromiseCodeStub(SEXP)] recognizes. An
+  /// [eager][Promise#eager] promise is created forced.
   public PromSXP promiseStub(@Nullable Register assignee, Promise promExpr) {
     var wrapped = promExpr.wrappedValue();
+    var wrappedSexp =
+        wrapped != null && run(wrapped) instanceof Value.Sexp(var value) ? value : null;
     SEXP codeStub;
     if (promExpr.expr() != null) {
       codeStub = promExpr.expr();
-    } else if (wrapped != null && run(wrapped) instanceof Value.Sexp(var value)) {
-      codeStub = value;
+    } else if (wrappedSexp != null) {
+      codeStub = wrappedSexp;
     } else {
       codeStub =
           SEXPs.lang(
@@ -2073,7 +2076,11 @@ public final class InternalInterpreter implements Interpreter {
               SEXPs.lang(SEXPs.symbol("promise"), SEXPs.integer(promExpr.hashCode())));
     }
     var frame = topFrame();
-    var sexp = SEXPs.promise(codeStub, frame.environment());
+    var sexp =
+        SEXPs.promise(
+            codeStub,
+            promExpr.eager() ? Objects.requireNonNull(wrappedSexp) : SEXPs.UNBOUND_VALUE,
+            frame.environment());
     var promCode =
         new PromiseCode(promExpr, frame, assignee, frame.scope(), frame.currentStatement());
     promises.put(sexp, promCode);

@@ -521,6 +521,10 @@ SEXP Fir_mk_value_promise(SEXP value, SEXP env) {
   return promise;
 }
 
+SEXP Fir_mk_forced_promise(SEXP expr, SEXP value) {
+  return R_mkEVPROMISE(expr, value);
+}
+
 SEXP Fir_track_promise(SEXP promise, SEXP *tracked_list, PROTECT_INDEX idx) {
   PROTECT(promise);
   REPROTECT(*tracked_list = Rf_cons(promise, *tracked_list), idx);

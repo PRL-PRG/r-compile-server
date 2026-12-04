@@ -64,7 +64,8 @@ public final class FirLexer extends LexerBase {
           "mkenv~",
           "mkenv-",
           "force?",
-          "prom-");
+          "prom-",
+          "prom=");
 
   /** Function and version properties. Only whitespace precedes them on their line. */
   private static final List<String> PROPERTIES =
@@ -380,8 +381,9 @@ public final class FirLexer extends LexerBase {
     if (position + 1 >= endOffset || !Character.isLowerCase(buffer.charAt(position + 1))) {
       return false;
     }
-    // `prom<` / `prom-<`: the type inside starts with a lowercase letter too (`v(`, `v1(`, `p(`).
-    return !precededBy("prom") && !precededBy("prom-");
+    // `prom<` / `prom-<` / `prom=<`: the type inside starts with a lowercase letter too (`v(`,
+    // `v1(`, `p(`).
+    return !precededBy("prom") && !precededBy("prom-") && !precededBy("prom=");
   }
 
   private boolean precededBy(String text) {
