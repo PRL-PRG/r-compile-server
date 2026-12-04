@@ -1342,11 +1342,46 @@ Fir_call_builtin_counted(int blt_idx, SEXP call, SEXP env, int argc, SEXP *args,
   return result;
 }
 
+// `x$name` of a target that is not an object, as bytecode's `DOLLAR`: the special `$` would copy its
+// argument list (`fixSubset3Args`) first. Returns whether it applied.
+static bool Fir_dollar(int blt_idx, SEXP call, int argc, SEXP *args, SEXP *names, SEXP *result) {
+  static int dollar = -2;
+  if (dollar == -2) {
+    dollar = Fir_funtab_index("$");
+  }
+  if (blt_idx != dollar || argc != 2 || names[0] == R_DotsSymbol || names[1] == R_DotsSymbol) {
+    return false;
+  }
+  SEXP x = args[0], name = args[1];
+  switch (TYPEOF(x)) {
+    case SYMSXP: case LANGSXP: case PROMSXP: case DOTSXP:
+      return false;
+    default:
+      break;
+  }
+  if (OBJECT(x)) {
+    return false;
+  }
+  if (TYPEOF(name) == SYMSXP) {
+    name = PRINTNAME(name);
+  } else if (TYPEOF(name) == STRSXP && XLENGTH(name) == 1) {
+    name = STRING_ELT(name, 0);
+  } else {
+    return false;
+  }
+  *result = R_subset3_dflt(x, name, call == NULL ? R_NilValue : call);
+  R_Visible = TRUE;
+  return true;
+}
+
 SEXP Fir_call_builtin(int blt_idx, SEXP call, SEXP env, int argc, SEXP *args, SEXP *names,
                       int nprotect, int nlinked, SEXP *linked) {
   if (R_FunTab[blt_idx].eval % 10 != 1) {
     Fir_link(nprotect, linked, 1);
-    SEXP result = Fir_call_primitive(blt_idx, call, env, argc, args, names, true, FIR_NR_NONE);
+    SEXP result;
+    if (!Fir_dollar(blt_idx, call, argc, args, names, &result)) {
+      result = Fir_call_primitive(blt_idx, call, env, argc, args, names, true, FIR_NR_NONE);
+    }
     Fir_link(nprotect, linked, -1);
     return result;
   }
