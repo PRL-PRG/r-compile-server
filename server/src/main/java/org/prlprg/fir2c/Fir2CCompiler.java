@@ -2066,6 +2066,11 @@ public final class Fir2CCompiler {
                 var env = isStatic ? "R_GlobalEnv" : VAR_ENV;
                 yield "Fir_mk_closure(%s, %s, %s, %s)".formatted(fromRCName, formals, cp, env);
               }
+              case Promise promise when promise.eager() ->
+                  "Fir_mk_forced_promise(%s, %s)"
+                      .formatted(
+                          constantRef(pool, Objects.requireNonNull(promise.expr())),
+                          emitArgument(Objects.requireNonNull(promise.wrappedValue())));
               case Promise promise when promise.wrappedValue() != null ->
                   "Fir_mk_value_promise(%s, %s)"
                       .formatted(

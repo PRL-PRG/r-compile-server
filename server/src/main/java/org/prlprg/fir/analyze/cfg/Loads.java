@@ -63,7 +63,7 @@ public final class Loads implements Analysis {
           // The checkpoint loads the variable to check the assumption.
           case Assume(AssumeLoadFun(var variable, _)) -> loads.put(variable, statement);
           case Assume(AssumeLoadVar(var variable, _)) -> loads.put(variable, statement);
-          case Promise(_, _, var code, _, var expr) -> {
+          case Promise(_, _, var code, _, var expr, _) -> {
             run(code);
             // A body that only deopts evaluates `expr` in the environment when it's forced.
             if (expr != null

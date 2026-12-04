@@ -766,6 +766,7 @@ public final class ModuleParseContext {
               case "prom":
                 {
                   var local = s.trySkip('-');
+                  var eager = s.trySkip('=');
                   s.assertAndSkip('<');
                   var valueType = p.parse(Type.class);
                   var effects = p.parse(Effects.class);
@@ -781,7 +782,7 @@ public final class ModuleParseContext {
                   promiseCtx.parseInto(p.withContext(promiseCtx));
                   s.assertAndSkip('}');
                   return new ParsedExpr(
-                      new Promise(valueType, effects, promiseCfg, local, expr), List.of());
+                      new Promise(valueType, effects, promiseCfg, local, expr, eager), List.of());
                 }
               case "st":
                 {

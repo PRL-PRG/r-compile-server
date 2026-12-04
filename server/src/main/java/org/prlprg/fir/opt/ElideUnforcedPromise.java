@@ -52,7 +52,7 @@ public final class ElideUnforcedPromise extends AbstractionOptimization {
           var newCode = new CFG(scope);
           newCode.entry().setJump(new Jump(new Deopt(0), List.of()));
           var newPromise =
-              new Promise(promise.valueType(), Effects.NONE, newCode, false, promise.expr());
+              new Promise(promise.valueType(), Effects.NONE, newCode, false, promise.expr(), false);
           stmt.setExpression(newPromise);
           changed = true;
           continue;

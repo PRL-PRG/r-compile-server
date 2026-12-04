@@ -461,6 +461,9 @@ SEXP Fir_mk_promise_shared(SEXP site_code, SEXP env);
 /// `do.call` makes for its arguments. Unlike those, it keeps `env` (as `Fir_mk_promise`), which
 /// `Fir_reflective_load`/`_store` read, unless `value` is a symbol.
 SEXP Fir_mk_value_promise(SEXP value, SEXP env);
+/// An evaluated promise of `expr` and `value` without an environment, like one GNU-R forced, so
+/// `missing` reads no environment through it.
+SEXP Fir_mk_forced_promise(SEXP expr, SEXP value);
 /// Prepend `promise` to `tracked_list` (a pairlist of promises created in the current frame),
 /// re-protecting it at `idx`, and return `promise`. Used to remember which promises to mark
 /// escaped when the frame exits.

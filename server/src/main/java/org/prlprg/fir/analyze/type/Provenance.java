@@ -92,7 +92,7 @@ public final class Provenance extends AbstractInterpretation<ActionSet> implemen
     protected void run(Statement statement) {
       var assignee = statement.assignee();
 
-      if (statement.expression() instanceof Promise(_, _, var code, _, _)) {
+      if (statement.expression() instanceof Promise(_, _, var code, _, _, _)) {
         // The promise starts with no reads, so its return state's `read` is what its body uses.
         var entry = state().copy();
         entry.read.clear();

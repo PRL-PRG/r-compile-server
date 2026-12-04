@@ -31,7 +31,7 @@ public record ImproveSignatures() implements SpecializeOptimization {
       NonLocalSpecializations nonLocal,
       DeferredInsertions defer) {
     if (!(statement.expression()
-        instanceof Promise(var oldType, _, var code, var local, var promExpr))) {
+        instanceof Promise(var oldType, _, var code, var local, var promExpr, var eager))) {
       return Result.UNCHANGED;
     }
 
@@ -40,7 +40,7 @@ public record ImproveSignatures() implements SpecializeOptimization {
     var newEffects = analyses.get(InferEffects.class).ofNonRecursive(code);
 
     return new Result.SetExpression(
-        new Promise(newType == null ? oldType : newType, newEffects, code, local, promExpr));
+        new Promise(newType == null ? oldType : newType, newEffects, code, local, promExpr, eager));
   }
 
   @Override

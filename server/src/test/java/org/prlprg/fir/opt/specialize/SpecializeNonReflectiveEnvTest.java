@@ -2,12 +2,14 @@ package org.prlprg.fir.opt.specialize;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.Objects;
 import org.junit.jupiter.api.Test;
 import org.prlprg.fir.feedback.AbstractionFeedback;
 import org.prlprg.fir.ir.ParseUtil;
 import org.prlprg.fir.ir.abstraction.Abstraction;
 import org.prlprg.fir.ir.expression.MkEnv;
 import org.prlprg.fir.ir.instruction.Statement;
+import org.prlprg.fir.ir.variable.Variable;
 import org.prlprg.fir.opt.Specialize;
 import org.prlprg.parseprint.Printer;
 
@@ -135,6 +137,109 @@ class SpecializeNonReflectiveEnvTest {
 
     var printed = Printer.toString(abstraction);
     assertTrue(printed.contains("mkenv~"), "mkenv should be non-reflective; printed:\n" + printed);
+  }
+
+  @Test
+  void symbolPromiseOfBodyRegister_madeEager() {
+    var abstraction = parseWithSymbolPromise("()", "y: V = dyn g();\n  st x = y;", "", "");
+    var feedback = recordedFeedback(abstraction);
+
+    assertTrue(
+        optimization.run(null, feedback, abstraction), "optimization should report a change");
+
+    var printed = Printer.toString(abstraction);
+    assertTrue(printed.contains("mkenv~"), "mkenv should be non-reflective; printed:\n" + printed);
+    assertTrue(
+        printed.contains("prom=<V +>[<sym x>]{\n    return y;\n  };"),
+        "the promise should be eager; printed:\n" + printed);
+  }
+
+  @Test
+  void symbolPromiseOfParameter_notMarked() {
+    assertStaysRegular(parseWithSymbolPromise("(y:V)", "st x = y;", "", ""));
+  }
+
+  @Test
+  void symbolNamesParameter_notMarked() {
+    // A parameter's binding may have GNU-R's `MISSING` mark (a default).
+    var module =
+        ParseUtil.parseModule(
+            """
+            fun main(x) {
+              (x:*) -+> V {
+                mkenv;
+                g: cls = ldf g;
+                f: cls = ldf f;
+                y: V = dyn g();
+                st x = y;
+                p: p(V +) = prom<V +>[<sym x>]{
+                  return y;
+                };
+                r: V = dyn f(p);
+                popenv;
+                return r;
+              }
+            }
+            """);
+    assertStaysRegular(
+        Objects.requireNonNull(module.localFunction(Variable.named("main"))).baseline());
+  }
+
+  @Test
+  void symbolStoredAfterPromise_notMarked() {
+    assertStaysRegular(
+        parseWithSymbolPromise(
+            "()", "y: V = dyn g();\n  st x = y;", "", "z: V = dyn g();\n  st x = z;"));
+  }
+
+  @Test
+  void symbolStoredInSiblingPromise_notMarked() {
+    assertStaysRegular(
+        parseWithSymbolPromise(
+            "()",
+            "y: V = dyn g();\n  st x = y;",
+            """
+            q: p(V +) = prom<V +>[<lang h()>]{
+              z: V = dyn g();
+              st x = z;
+              return z;
+            };
+            s: V = dyn f(q);""",
+            ""));
+  }
+
+  private void assertStaysRegular(Abstraction abstraction) {
+    optimization.run(null, recordedFeedback(abstraction), abstraction);
+
+    var printed = Printer.toString(abstraction);
+    assertFalse(printed.contains("mkenv~"), "mkenv should remain regular; printed:\n" + printed);
+    assertFalse(printed.contains("prom="), "no promise should be eager; printed:\n" + printed);
+  }
+
+  /// A version that runs `before`, makes a promise of `x`, runs `sibling`, passes the promise to a
+  /// dynamic callee, then runs `after`.
+  private static Abstraction parseWithSymbolPromise(
+      String parameters, String before, String sibling, String after) {
+    return ParseUtil.parseAbstraction(
+        """
+        %s -+> V {
+          mkenv;
+          g: cls = ldf g;
+          f: cls = ldf f;
+          %s
+          p: p(V +) = prom<V +>[<sym x>]{
+            x1: * = ld x;
+            x2: V = force? x1;
+            return x2;
+          };
+          %s
+          r: V = dyn f(p);
+          %s
+          popenv;
+          return r;
+        }
+        """
+            .formatted(parameters, before, sibling, after));
   }
 
   private static Abstraction parseWithDynamicCallOfPromise(String promiseExpr) {
