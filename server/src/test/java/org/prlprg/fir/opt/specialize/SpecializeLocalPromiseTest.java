@@ -51,6 +51,16 @@ class SpecializeLocalPromiseTest {
   }
 
   @Test
+  void partialFeedback_notMarked() {
+    var abstraction = ParseUtil.parseAbstraction(SOURCE);
+    var feedback = recordedFeedback(abstraction);
+    feedback.markPartial();
+
+    assertFalse(
+        optimization.run(null, feedback, abstraction), "partial feedback should not mark it");
+  }
+
+  @Test
   void noFeedback_notMarked() {
     var abstraction = ParseUtil.parseAbstraction(SOURCE);
     // No recorded calls: the absence of a recorded escape doesn't specify anything.

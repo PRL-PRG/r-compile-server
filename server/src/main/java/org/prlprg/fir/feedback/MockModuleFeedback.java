@@ -15,10 +15,7 @@ import org.prlprg.util.Pair;
 public class MockModuleFeedback implements ModuleFeedback {
   private final Module module;
   private final Map<Abstraction, AbstractionFeedback> feedbacks = new HashMap<>();
-  /// These two aren't printed, so [#copyFor(Module)] and [#deepCopy(Module, MockModuleFeedback)]
-  /// drop them.
-  private boolean partial = false;
-
+  /// Not printed, so [#copyFor(Module)] and [#deepCopy(Module, MockModuleFeedback)] drop it.
   private boolean recordsSubscripts = true;
 
   /// Deep copy the module and its feedback together
@@ -68,14 +65,12 @@ public class MockModuleFeedback implements ModuleFeedback {
     feedbacks.put(dst, srcFeedback.copy(src, dst));
   }
 
-  /// Record that the run that recorded this stopped early (see [#isPartial()]).
-  public void markPartial() {
-    partial = true;
-  }
-
-  @Override
-  public boolean isPartial() {
-    return partial;
+  /// Mark every recorded version [partial][AbstractionFeedback#markPartial()] if none is, for
+  /// feedback of a run that stopped early but was recorded before versions were marked.
+  public void markAllPartialIfNone() {
+    if (feedbacks.values().stream().noneMatch(AbstractionFeedback::isPartial)) {
+      feedbacks.values().forEach(AbstractionFeedback::markPartial);
+    }
   }
 
   /// Record that the run that recorded this didn't record subscripts (see
