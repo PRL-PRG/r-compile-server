@@ -561,6 +561,12 @@ void Fir_super_store(SEXP symbol, SEXP value, SEXP env);
 /// default. If `parameter` is missing, the binding gets GNU-R's mark of a missing parameter with a
 /// default (`missing` is TRUE until it is assigned again).
 void Fir_store_parameter(SEXP symbol, SEXP value, SEXP env, SEXP parameter);
+/// `Rf_defineVar(symbol, Rf_ScalarReal(value), env)` (and `_int`, `_lgl`), but an existing binding
+/// that isn't locked or active gets the value in its cell, without an allocation, as bytecode's
+/// `SETVAR` does.
+static inline void Fir_store_real(SEXP symbol, double value, SEXP env);
+static inline void Fir_store_int(SEXP symbol, int value, SEXP env);
+static inline void Fir_store_lgl(SEXP symbol, int value, SEXP env);
 /// `call` is the source call of the FIŘ statement, or `NULL`. The callee gets it as its `call` (for
 /// errors, `sys.call()`, and dispatch). If it is `NULL`, or it has a `...` that `env` does not bind,
 /// the callee gets a call built from the arguments.

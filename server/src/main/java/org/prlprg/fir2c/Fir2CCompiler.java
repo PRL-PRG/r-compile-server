@@ -16,6 +16,7 @@ import org.jspecify.annotations.Nullable;
 import org.prlprg.bc2fir.FunctionBcOrigin;
 import org.prlprg.bc2fir.ModuleBcOriginMap;
 import org.prlprg.fir.analyze.cfg.Liveness;
+import org.prlprg.fir.analyze.cfg.Loads;
 import org.prlprg.fir.analyze.type.InferEffects;
 import org.prlprg.fir.check.DispatchSignatureChecker;
 import org.prlprg.fir.ir.abstraction.Abstraction;
@@ -1759,6 +1760,8 @@ public final class Fir2CCompiler {
 
         // State
         private final Liveness liveness;
+        /// Computed on first use: it evaluates the version.
+        private @Nullable Loads loads;
         private final Set<Register> locals;
         private final Map<String, Integer> tempArrayDisambiguators = new HashMap<>();
 
@@ -1967,6 +1970,10 @@ public final class Fir2CCompiler {
             debugInstr(cCode, statement);
 
             if (statement.expression() instanceof Noop) {
+              return;
+            }
+
+            if (storedBoxKind(statement) != null) {
               return;
             }
 
@@ -2299,7 +2306,15 @@ public final class Fir2CCompiler {
                 var parameter = defaultedParameter(variable, args.getFirst());
                 switch (storeType) {
                   case LOCAL_VAR -> {
-                    if (parameter == null) {
+                    if (args.getFirst() instanceof Read(AssigneeOf box)
+                        && storedBoxKind(box.statement()) instanceof String kind) {
+                      cCode.stmt(
+                          "Fir_store_%s(%s, %s, %s);",
+                          kind,
+                          nvSymbolRef(pool, variable),
+                          emitArgument(box.statement().arg(1)),
+                          VAR_ENV);
+                    } else if (parameter == null) {
                       cCode.stmt(
                           "Rf_defineVar(%s, %s, %s);", nvSymbolRef(pool, variable), arg, VAR_ENV);
                     } else {
@@ -3271,7 +3286,11 @@ public final class Fir2CCompiler {
                 bb.phiParameters().stream().filter(phi -> registerRepr(phi) == Repr.SEXP).count();
             long stmtProtected =
                 bb.statements().stream()
-                    .filter(s -> s.assignee() != null && registerRepr(s.assignee()) == Repr.SEXP)
+                    .filter(
+                        s ->
+                            s.assignee() != null
+                                && registerRepr(s.assignee()) == Repr.SEXP
+                                && storedBoxKind(s) == null)
                     .count();
             var count = numLiveIn + phiProtected + stmtProtected;
             if (count > 0) {
@@ -3403,6 +3422,40 @@ public final class Fir2CCompiler {
               variable = function.parameterNames().get(version.parameters().indexOf(p));
             }
             return variable == null ? "NULL" : nvSymbolRef(pool, variable);
+          }
+
+          /// If `statement` boxes a scalar that only a store into the local environment in the same
+          /// block reads, and the version never loads the variable, the C suffix of the scalar's
+          /// kind (`Fir_store_<kind>`). The box isn't emitted: the store writes the scalar into the
+          /// binding's cell, without an allocation. (A load would box it again: then the store
+          /// gains nothing.)
+          private @Nullable String storedBoxKind(Statement statement) {
+            if (!(statement.expression() instanceof Call(StaticFnCallee callee))
+                || callee.function() != BOX_FUN
+                || statement.assignee() == null
+                || statement.assignee().useCount() != 1
+                || !(statement.assignee().uses().iterator().next().instruction()
+                    instanceof Statement store)
+                || store.parentBB() != statement.parentBB()
+                || !(store.expression() instanceof Store(var storeType, var variable))
+                || storeType != Store.StoreType.LOCAL_VAR
+                || defaultedParameter(variable, store.arg(0)) != null
+                || !loads().get(variable).isEmpty()) {
+              return null;
+            }
+            var type = argumentType(statement.arg(1));
+            return type.isSubtypeOf(Type.REAL)
+                ? "real"
+                : type.isSubtypeOf(Type.INTEGER)
+                    ? "int"
+                    : type.isSubtypeOf(Type.LOGICAL) ? "lgl" : null;
+          }
+
+          private Loads loads() {
+            if (loads == null) {
+              loads = new Loads(version);
+            }
+            return loads;
           }
 
           /// [Function#defaultedParameter] at the closure's entry, if the C code keeps it a SEXP.
