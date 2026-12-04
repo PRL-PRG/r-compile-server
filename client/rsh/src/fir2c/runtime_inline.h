@@ -1062,6 +1062,36 @@ DEFINE_INLINE_BUILTIN(bool, is_u2esymbol, value_fx_none_ret_bool, SEXP value) {
 // env of the push, which the singleton's parent then is, and the singleton is a root. It
 // `REPROTECT`s `*saved` in `saved_idx` only if the push replaces the parent, else the env slot or a
 // root (the singleton, `R_NilValue`) keeps it.
+/// The binding cell of `symbol` in `env` that a store can write in place, or `NULL`.
+static ALWAYS_INLINE SEXP Fir_writable_cell(SEXP symbol, SEXP env) {
+  if (env == R_GlobalEnv || env == R_BaseEnv || env == R_BaseNamespace) {
+    return NULL;
+  }
+  SEXP cell = R_findVarLocInFrame(env, symbol).cell;
+  return cell == NULL || cell == R_NilValue || BINDING_IS_LOCKED(cell) || IS_ACTIVE_BINDING(cell)
+             ? NULL
+             : cell;
+}
+
+#define FIR_DEFINE_STORE(NAME, CTYPE, SEXPTYPE, SET, BOX)                                          \
+  static inline void Fir_store_##NAME(SEXP symbol, CTYPE value, SEXP env) {                        \
+    SEXP cell = Fir_writable_cell(symbol, env);                                                    \
+    if (cell == NULL) {                                                                            \
+      Rf_defineVar(symbol, PROTECT(BOX(value)), env);                                              \
+      UNPROTECT(1);                                                                                \
+      return;                                                                                      \
+    }                                                                                              \
+    if (BNDCELL_TAG(cell) != SEXPTYPE) {                                                           \
+      INIT_BNDCELL(cell, SEXPTYPE);                                                                \
+    }                                                                                              \
+    SET(cell, value);                                                                              \
+    SET_MISSING(cell, 0);                                                                          \
+  }
+FIR_DEFINE_STORE(real, double, REALSXP, SET_BNDCELL_DVAL, Rf_ScalarReal)
+FIR_DEFINE_STORE(int, int, INTSXP, SET_BNDCELL_IVAL, Rf_ScalarInteger)
+FIR_DEFINE_STORE(lgl, int, LGLSXP, SET_BNDCELL_LVAL, Rf_ScalarLogical)
+#undef FIR_DEFINE_STORE
+
 static ALWAYS_INLINE bool Fir_push_env_elided(SEXP *env, SEXP *saved, PROTECT_INDEX saved_idx) {
   if (Fir_env_pushed_from_r == *env && !Fir_env_push_suppressed) {
     Fir_env_push_suppressed = true;
