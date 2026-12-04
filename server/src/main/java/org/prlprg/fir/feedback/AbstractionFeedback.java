@@ -43,6 +43,8 @@ public class AbstractionFeedback {
   private final ModuleFeedback module;
   /// How many times this abstraction was called.
   private int numCalls = 0;
+  /// Whether some code of a recorded call may have run without a record (see [#markPartial()]).
+  private boolean partial = false;
   /// Inferred types.
   ///
   /// `null` = nothing recorded, [Type#ANY_SEXP] = different types recorded. Both are equivalent to
@@ -138,6 +140,17 @@ public class AbstractionFeedback {
     allRecorded.put(register, allRecorded.get(register) + 1);
   }
 
+  /// Record that a call may have run code that wasn't recorded: the recording run stopped while
+  /// the call was running, or while a promise or closure it made could still run. Then the absence
+  /// of a reflective access or promise escape is no evidence.
+  public void markPartial() {
+    partial = true;
+  }
+
+  public boolean isPartial() {
+    return partial;
+  }
+
   /// How many times this abstraction was called.
   public int numCalls() {
     return numCalls;
@@ -199,6 +212,7 @@ public class AbstractionFeedback {
   private AbstractionFeedback copy() {
     var copy = new AbstractionFeedback(module);
     copy.numCalls = this.numCalls;
+    copy.partial = this.partial;
     copy.types.putAll(this.types);
     copy.callees.putAll(this.callees);
     copy.constants.putAll(this.constants);

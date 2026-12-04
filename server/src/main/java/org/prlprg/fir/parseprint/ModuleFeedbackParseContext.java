@@ -93,6 +93,9 @@ public final class ModuleFeedbackParseContext {
 
       feedback.setNumCalls(s.readUInt());
       s.assertAndSkip("x");
+      if (s.trySkip("partial")) {
+        feedback.markPartial();
+      }
 
       s.assertAndSkip('[');
 

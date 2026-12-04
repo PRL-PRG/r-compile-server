@@ -80,7 +80,7 @@ public final class ModuleFeedbackPrintContext {
       var w = p.writer();
 
       p.print(feedback.numCalls());
-      w.write("x\n");
+      w.write(feedback.isPartial() ? "x partial\n" : "x\n");
 
       var registers = feedback.recordedRegisters();
       if (registers.isEmpty()) {

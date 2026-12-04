@@ -78,7 +78,7 @@ public record SpecializeNonReflectiveEnv(int threshold) implements SpecializeOpt
     // Without enough recorded calls, or if they may have stopped early, the absence of a
     // reflective access isn't reliable.
     if (feedback.numCalls() < threshold
-        || feedback.module().isPartial()
+        || feedback.isPartial()
         || feedback.reflectiveEnvs.contains(statement)) {
       return Result.UNCHANGED;
     }

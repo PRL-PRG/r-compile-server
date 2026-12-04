@@ -48,7 +48,7 @@ public record SpecializeLocalPromise(int threshold) implements SpecializeOptimiz
     // escape isn't reliable. Neither is it for a promise that never ran while feedback was
     // recorded, such as one an optimization created.
     if (feedback.numCalls() < threshold
-        || feedback.module().isPartial()
+        || feedback.isPartial()
         || feedback.times(assignee) == 0
         || feedback.escapingPromises.contains(statement)) {
       return Result.UNCHANGED;

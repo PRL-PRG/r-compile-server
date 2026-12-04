@@ -59,6 +59,24 @@ class SpecializeNonReflectiveEnvTest {
   }
 
   @Test
+  void partialFeedback_notMarked() {
+    var abstraction =
+        ParseUtil.parseAbstraction(
+            """
+            () --> I {
+              mkenv;
+              popenv;
+              return <int 0>;
+            }
+            """);
+    var feedback = recordedFeedback(abstraction);
+    feedback.markPartial();
+
+    assertFalse(
+        optimization.run(null, feedback, abstraction), "partial feedback should not mark the env");
+  }
+
+  @Test
   void belowThreshold_notMarked() {
     var abstraction =
         ParseUtil.parseAbstraction(
