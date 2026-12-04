@@ -238,10 +238,12 @@ prom<v1(I) ->{ return <int 42>; }
 The optional constant in brackets is the R source expression of the promise (for example `[<lang f(x)>]`). `bc2fir` sets it from the promise bytecode, and the optimizations keep it. GNU-R code that reads a promise's expression (`substitute`, `missing`, `match.call`, `deparse`) sees it. Such a read of a promise without an expression raises the R error "the source expression of this promise is not available". One exception: a promise without an expression whose body only returns a register defined outside it or a SEXP constant (the wrapper that `StrictifyPromise` makes, also after an optimization replaced its register with a constant) is created already evaluated, with the value as its expression, like the argument promises of `do.call`. Unlike those, it keeps its environment, so a reflective access through it (`r$x`) works, unless the value is a symbol (`missing` looks that symbol up in the environment). So an optimization must keep the body of such a promise: `SchedulePure` and `DeferIntoPromise` move no statement (for example a `box`) into it, and `ElideUnforcedPromise` does not replace it.
 
 An **eager** promise (`prom=`) has a source expression, and its body only returns a register defined outside it or a SEXP constant. The backends create it already evaluated, like a promise that GNU-R forced: its expression is the source expression, its value is the returned value, and it has no environment. So `missing` reads no environment through it and returns FALSE. The optimizations keep its body, as for the wrapper above, and `StrictifyPromise` does not inline it. `SpecializeNonReflectiveEnv` makes it from a promise of a symbol `x` that goes to an opaque callee (a dynamic callee or a GNU-R closure), when it marks the environment `mkenv~`. It does this only if all symbol promises to opaque callees can become eager, and each one meets these conditions:
-- It is in the version body.
+- It is in the version body, and the environment is the innermost one there.
 - `x` is not a parameter, so its binding has no `MISSING` mark.
 - When the environment is `mkenv~`, `OriginAnalysis` gives one origin of `x` at the promise: a SEXP constant or a register of the body (not a parameter). The origin's type is a subtype of the promise's value type.
 - No store of `x` is reachable from the promise in the body. No promise body of the version and no closure that it makes stores `x`.
+- No promise of the version that can deoptimize (a body with a `deopt`) has a source expression that assigns `x`: forcing it evaluates that expression.
+- The baseline, where a deoptimization continues, stores `x` exactly once, in its body and not in a loop, and makes no closure that stores `x`.
 
 ### Closures
 

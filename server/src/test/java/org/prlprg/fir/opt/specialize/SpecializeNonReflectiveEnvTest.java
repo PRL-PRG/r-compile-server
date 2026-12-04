@@ -1,6 +1,7 @@
 package org.prlprg.fir.opt.specialize;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.prlprg.fir.check.Checker.checkAll;
 
 import java.util.Objects;
 import org.junit.jupiter.api.Test;
@@ -9,6 +10,8 @@ import org.prlprg.fir.ir.ParseUtil;
 import org.prlprg.fir.ir.abstraction.Abstraction;
 import org.prlprg.fir.ir.expression.MkEnv;
 import org.prlprg.fir.ir.instruction.Statement;
+import org.prlprg.fir.ir.module.Function;
+import org.prlprg.fir.ir.module.Module;
 import org.prlprg.fir.ir.variable.Variable;
 import org.prlprg.fir.opt.Specialize;
 import org.prlprg.parseprint.Printer;
@@ -159,7 +162,7 @@ class SpecializeNonReflectiveEnvTest {
 
   @Test
   void symbolPromiseOfBodyRegister_madeEager() {
-    var abstraction = parseWithSymbolPromise("()", "y: V = dyn g();\n  st x = y;", "", "");
+    var abstraction = parseWithSymbolPromise("", "y: V = dyn g();\n  st x = y;", "", "");
     var feedback = recordedFeedback(abstraction);
 
     assertTrue(
@@ -170,11 +173,89 @@ class SpecializeNonReflectiveEnvTest {
     assertTrue(
         printed.contains("prom=<V +>[<sym x>]{\n    return y;\n  };"),
         "the promise should be eager; printed:\n" + printed);
+    assertTrue(checkAll(abstraction.module()), "the module should be valid:\n" + printed);
+  }
+
+  @Test
+  void oneSymbolPromiseRejected_noneMadeEager() {
+    // `w` has no known origin, so `x`'s promise must not become eager either.
+    var abstraction =
+        parseWithSymbolPromise(
+            "",
+            "y: V = dyn g();\n  st x = y;",
+            """
+            q: p(V +) = prom<V +>[<sym w>]{
+              w1: * = ld w;
+              w2: V = force? w1;
+              return w2;
+            };""",
+            "s: V = dyn f(q);");
+    assertTrue(checkAll(abstraction.module()), "the parsed module should be valid");
+
+    assertStaysRegular(abstraction);
+    assertTrue(
+        checkAll(abstraction.module()),
+        "the module should be valid:\n" + Printer.toString(abstraction));
+  }
+
+  @Test
+  void symbolAssignedByDeoptPromise_notMarked() {
+    // Forcing `q` evaluates its expression, which assigns `x`, in the environment.
+    assertStaysRegular(
+        parseWithSymbolPromise(
+            "",
+            "y: V = dyn g();\n  st x = y;",
+            """
+            q: p(V +) = prom<V +>[<lang `<-`(x, 2.0)>]{
+              deopt 0 [];
+            };
+            s: V = dyn f(q);""",
+            ""));
+  }
+
+  @Test
+  void symbolStoredInBaselineLoop_notMarked() {
+    // A deoptimization continues in the baseline, which can store `x` again.
+    var module =
+        ParseUtil.parseModule(
+            """
+            fun main() {
+              () -+> V {
+                mkenv;
+                g: cls = ldf g;
+                goto L1();
+              L1():
+                y: V = dyn g();
+                st x = y;
+                if TRUE then L1() else L2();
+              L2():
+                popenv;
+                return y;
+              }
+              () -+> V {
+                mkenv;
+                g: cls = ldf g;
+                f: cls = ldf f;
+                y: V = dyn g();
+                st x = y;
+                p: p(V +) = prom<V +>[<sym x>]{
+                  return y;
+                };
+                r: V = dyn f(p);
+                popenv;
+                return r;
+              }
+            }
+            """);
+    var versions = mainOf(module).versions();
+    assertEquals(2, versions.size());
+    assertStaysRegular(
+        versions.stream().filter(v -> v != mainOf(module).baseline()).findFirst().orElseThrow());
   }
 
   @Test
   void symbolPromiseOfParameter_notMarked() {
-    assertStaysRegular(parseWithSymbolPromise("(y:V)", "st x = y;", "", ""));
+    assertStaysRegular(parseWithSymbolPromise("y:V", "st x = y;", "", ""));
   }
 
   @Test
@@ -199,22 +280,21 @@ class SpecializeNonReflectiveEnvTest {
               }
             }
             """);
-    assertStaysRegular(
-        Objects.requireNonNull(module.localFunction(Variable.named("main"))).baseline());
+    assertStaysRegular(mainOf(module).baseline());
   }
 
   @Test
   void symbolStoredAfterPromise_notMarked() {
     assertStaysRegular(
         parseWithSymbolPromise(
-            "()", "y: V = dyn g();\n  st x = y;", "", "z: V = dyn g();\n  st x = z;"));
+            "", "y: V = dyn g();\n  st x = y;", "", "z: V = dyn g();\n  st x = z;"));
   }
 
   @Test
   void symbolStoredInSiblingPromise_notMarked() {
     assertStaysRegular(
         parseWithSymbolPromise(
-            "()",
+            "",
             "y: V = dyn g();\n  st x = y;",
             """
             q: p(V +) = prom<V +>[<lang h()>]{
@@ -234,13 +314,16 @@ class SpecializeNonReflectiveEnvTest {
     assertFalse(printed.contains("prom="), "no promise should be eager; printed:\n" + printed);
   }
 
-  /// A version that runs `before`, makes a promise of `x`, runs `sibling`, passes the promise to a
-  /// dynamic callee, then runs `after`.
+  /// The baseline of `main(parameters)` (e.g. `y:V`), which runs `before`, makes a promise of `x`,
+  /// runs `sibling`, passes the promise to a dynamic callee, then runs `after`.
   private static Abstraction parseWithSymbolPromise(
       String parameters, String before, String sibling, String after) {
-    return ParseUtil.parseAbstraction(
-        """
-        %s -+> V {
+    var names = parameters.replaceAll(":[^,]*", "");
+    var module =
+        ParseUtil.parseModule(
+            """
+        fun main(%s) {
+        (%s) -+> V {
           mkenv;
           g: cls = ldf g;
           f: cls = ldf f;
@@ -256,8 +339,14 @@ class SpecializeNonReflectiveEnvTest {
           popenv;
           return r;
         }
+        }
         """
-            .formatted(parameters, before, sibling, after));
+                .formatted(names, parameters, before, sibling, after));
+    return mainOf(module).baseline();
+  }
+
+  private static Function mainOf(Module module) {
+    return Objects.requireNonNull(module.localFunction(Variable.named("main")));
   }
 
   private static Abstraction parseWithDynamicCallOfPromise(String promiseExpr) {
