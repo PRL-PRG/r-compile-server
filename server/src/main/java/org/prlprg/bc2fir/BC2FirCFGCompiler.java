@@ -1297,7 +1297,7 @@ public final class BC2FirCFGCompiler {
     new BC2FirCFGCompiler(r, new CFGCursor(cfg), bc, bytecodes, null, unknownCallees).compileBc();
 
     return insertAndReturn(
-        "_p", new Promise(Type.ANY_VALUE_SEXP, Effects.REFLECT, cfg, false, expr));
+        "_p", new Promise(Type.ANY_VALUE_SEXP, Effects.REFLECT, cfg, false, expr, false));
   }
 
   /// End the previously-compiled for loop instruction (the latest

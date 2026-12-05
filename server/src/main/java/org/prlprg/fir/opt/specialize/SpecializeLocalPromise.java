@@ -32,10 +32,13 @@ public record SpecializeLocalPromise(int threshold) implements SpecializeOptimiz
       NonLocalSpecializations nonLocal,
       DeferredInsertions defer) {
     // A substitution can leave a dead promise without an assignee, until `Cleanup` removes it.
+    // An eager promise never runs its body, so it has nothing to gain.
     var assignee = statement.assignee();
     if (!(statement.expression()
-            instanceof Promise(var valueType, var effects, var code, var local, var promExpr))
+            instanceof
+            Promise(var valueType, var effects, var code, var local, var promExpr, var eager))
         || local
+        || eager
         || assignee == null) {
       return Result.UNCHANGED;
     }
@@ -45,12 +48,12 @@ public record SpecializeLocalPromise(int threshold) implements SpecializeOptimiz
     // escape isn't reliable. Neither is it for a promise that never ran while feedback was
     // recorded, such as one an optimization created.
     if (feedback.numCalls() < threshold
-        || feedback.module().isPartial()
+        || feedback.isPartial()
         || feedback.times(assignee) == 0
         || feedback.escapingPromises.contains(statement)) {
       return Result.UNCHANGED;
     }
 
-    return new Result.SetExpression(new Promise(valueType, effects, code, true, promExpr));
+    return new Result.SetExpression(new Promise(valueType, effects, code, true, promExpr, false));
   }
 }

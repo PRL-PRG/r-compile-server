@@ -406,6 +406,63 @@ DEFINE_INLINE_BUILTIN(double, _u2f, scalar_real_scalar_int_fx_none_ret_scalar_re
   return a / Fir_i2r(b);
 }
 
+// === %% and %/% ===
+// GNU-R's `myfmod` and `myfloor` (`arithmetic.c`).
+static inline double Fir_fmod(double x1, double x2) {
+  if (x2 == 0.0) return R_NaN;
+  if (fabs(x2) * LDBL_EPSILON > 1 && R_FINITE(x1) && fabs(x1) <= fabs(x2)) {
+    return fabs(x1) == fabs(x2) ? 0 : (x1 < 0 && x2 > 0) || (x2 < 0 && x1 > 0) ? x1 + x2 : x1;
+  }
+  double q = x1 / x2;
+  if (R_FINITE(q) && fabs(q) * LDBL_EPSILON > 1)
+    Rf_warning("probable complete loss of accuracy in modulus");
+  long double tmp = (long double)x1 - floor(q) * (long double)x2;
+  return (double)(tmp - floorl(tmp / x2) * x2);
+}
+
+static inline double Fir_fdiv(double x1, double x2) {
+  double q = x1 / x2;
+  if (x2 == 0.0 || fabs(q) * LDBL_EPSILON > 1 || !R_FINITE(q)) return q;
+  if (fabs(q) < 1) return q < 0 ? -1 : (x1 < 0 && x2 > 0) || (x1 > 0 && x2 < 0) ? -1 : 0;
+  long double tmp = (long double)x1 - floor(q) * (long double)x2;
+  return (double)(floor(q) + floorl(tmp / x2));
+}
+
+// I%%I→I
+DEFINE_INLINE_BUILTIN(int, _u25_u25, scalar_int_scalar_int_fx_none_ret_scalar_int, int a, int b) {
+  if (a == NA_INTEGER || b == NA_INTEGER || b == 0) return NA_INTEGER;
+  return a >= 0 && b > 0 ? a % b : (int)Fir_fmod(a, b);
+}
+// R%%R→R
+DEFINE_INLINE_BUILTIN(double, _u25_u25, scalar_real_scalar_real_fx_none_ret_scalar_real, double a, double b) {
+  return Fir_fmod(a, b);
+}
+// I%%R→R
+DEFINE_INLINE_BUILTIN(double, _u25_u25, scalar_int_scalar_real_fx_none_ret_scalar_real, int a, double b) {
+  return Fir_fmod(Fir_i2r(a), b);
+}
+// R%%I→R
+DEFINE_INLINE_BUILTIN(double, _u25_u25, scalar_real_scalar_int_fx_none_ret_scalar_real, double a, int b) {
+  return Fir_fmod(a, Fir_i2r(b));
+}
+// I%/%I→I
+DEFINE_INLINE_BUILTIN(int, _u25_u2f_u25, scalar_int_scalar_int_fx_none_ret_scalar_int, int a, int b) {
+  if (a == NA_INTEGER || b == NA_INTEGER || b == 0) return NA_INTEGER;
+  return (int)floor((double)a / (double)b);
+}
+// R%/%R→R
+DEFINE_INLINE_BUILTIN(double, _u25_u2f_u25, scalar_real_scalar_real_fx_none_ret_scalar_real, double a, double b) {
+  return Fir_fdiv(a, b);
+}
+// I%/%R→R
+DEFINE_INLINE_BUILTIN(double, _u25_u2f_u25, scalar_int_scalar_real_fx_none_ret_scalar_real, int a, double b) {
+  return Fir_fdiv(Fir_i2r(a), b);
+}
+// R%/%I→R
+DEFINE_INLINE_BUILTIN(double, _u25_u2f_u25, scalar_real_scalar_int_fx_none_ret_scalar_real, double a, int b) {
+  return Fir_fdiv(a, Fir_i2r(b));
+}
+
 // === < ===
 // I<I→L
 DEFINE_INLINE_BUILTIN(Rboolean, _u3c, scalar_int_scalar_int_fx_none_ret_scalar_logical, int a, int b) {
@@ -493,6 +550,14 @@ DEFINE_INLINE_BUILTIN(Rboolean, _u3d_u3d, scalar_int_scalar_int_fx_none_ret_scal
 DEFINE_INLINE_BUILTIN(Rboolean, _u3d_u3d, scalar_real_scalar_real_fx_none_ret_scalar_logical, double a, double b) {
   return FIR_CMP_REAL(a, ==, b);
 }
+// I,R→L
+DEFINE_INLINE_BUILTIN(Rboolean, _u3d_u3d, scalar_int_scalar_real_fx_none_ret_scalar_logical, int a, double b) {
+  return FIR_CMP_REAL(Fir_i2r(a), ==, b);
+}
+// R,I→L
+DEFINE_INLINE_BUILTIN(Rboolean, _u3d_u3d, scalar_real_scalar_int_fx_none_ret_scalar_logical, double a, int b) {
+  return FIR_CMP_REAL(a, ==, Fir_i2r(b));
+}
 // S,S→L
 DEFINE_INLINE_BUILTIN(Rboolean, _u3d_u3d, scalar_string_scalar_string_fx_none_ret_scalar_logical, char* a, char* b) {
   return FIR_CMP_STR(a, ==, b);
@@ -512,6 +577,14 @@ DEFINE_INLINE_BUILTIN(bool, _u3d_u3d, scalar_int_scalar_int_fx_none_ret_bool, in
 // R,R→B
 DEFINE_INLINE_BUILTIN(bool, _u3d_u3d, scalar_real_scalar_real_fx_none_ret_bool, double a, double b) {
   return a == b;
+}
+// I,R→B
+DEFINE_INLINE_BUILTIN(bool, _u3d_u3d, scalar_int_scalar_real_fx_none_ret_bool, int a, double b) {
+  return (double)a == b;
+}
+// R,I→B
+DEFINE_INLINE_BUILTIN(bool, _u3d_u3d, scalar_real_scalar_int_fx_none_ret_bool, double a, int b) {
+  return a == (double)b;
 }
 // S,S→B
 DEFINE_INLINE_BUILTIN(bool, _u3d_u3d, scalar_string_scalar_string_fx_none_ret_bool, char* a, char* b) {
@@ -733,6 +806,14 @@ DEFINE_INLINE_BUILTIN(Rboolean, _u21_u3d, scalar_int_scalar_int_fx_none_ret_scal
 DEFINE_INLINE_BUILTIN(Rboolean, _u21_u3d, scalar_real_scalar_real_fx_none_ret_scalar_logical, double a, double b) {
   return FIR_CMP_REAL(a, !=, b);
 }
+// I,R→L
+DEFINE_INLINE_BUILTIN(Rboolean, _u21_u3d, scalar_int_scalar_real_fx_none_ret_scalar_logical, int a, double b) {
+  return FIR_CMP_REAL(Fir_i2r(a), !=, b);
+}
+// R,I→L
+DEFINE_INLINE_BUILTIN(Rboolean, _u21_u3d, scalar_real_scalar_int_fx_none_ret_scalar_logical, double a, int b) {
+  return FIR_CMP_REAL(a, !=, Fir_i2r(b));
+}
 // S,S→L
 DEFINE_INLINE_BUILTIN(Rboolean, _u21_u3d, scalar_string_scalar_string_fx_none_ret_scalar_logical, char* a, char* b) {
   return FIR_CMP_STR(a, !=, b);
@@ -752,6 +833,14 @@ DEFINE_INLINE_BUILTIN(bool, _u21_u3d, scalar_int_scalar_int_fx_none_ret_bool, in
 // R,R→B
 DEFINE_INLINE_BUILTIN(bool, _u21_u3d, scalar_real_scalar_real_fx_none_ret_bool, double a, double b) {
   return a != b;
+}
+// I,R→B
+DEFINE_INLINE_BUILTIN(bool, _u21_u3d, scalar_int_scalar_real_fx_none_ret_bool, int a, double b) {
+  return (double)a != b;
+}
+// R,I→B
+DEFINE_INLINE_BUILTIN(bool, _u21_u3d, scalar_real_scalar_int_fx_none_ret_bool, double a, int b) {
+  return a != (double)b;
 }
 // S,S→B
 DEFINE_INLINE_BUILTIN(bool, _u21_u3d, scalar_string_scalar_string_fx_none_ret_bool, char* a, char* b) {
@@ -885,6 +974,15 @@ DEFINE_INLINE_INTRINSIC(SEXP, realToIndex, vec_real_fx_none_ret_vec_int, SEXP va
   return res;
 }
 
+// === intToReal ===
+DEFINE_INLINE_INTRINSIC(double, intToReal, scalar_int_fx_none_ret_scalar_real, int value) {
+  return Fir_i2r(value);
+}
+
+DEFINE_INLINE_INTRINSIC(SEXP, intToReal, vec1_int_fx_none_ret_vec1_real, SEXP value) {
+  return Rf_ScalarReal(Fir_i2r(INTEGER(value)[0]));
+}
+
 // === real subscripts (coerce and forward) ===
 DEFINE_INLINE_BUILTIN(Rboolean, _u5b, vec_logical_borrowed_scalar_real_missing_missing_fx_none_ret_scalar_logical, SEXP x, double i, SEXP ddd, SEXP drop) {
   return Fir_ver_call__u5b_vec_logical_borrowed_scalar_int_missing_missing_fx_none_ret_scalar_logical(env, x, Fir_index_from_real(i), ddd, drop);
@@ -964,6 +1062,36 @@ DEFINE_INLINE_BUILTIN(bool, is_u2esymbol, value_fx_none_ret_bool, SEXP value) {
 // env of the push, which the singleton's parent then is, and the singleton is a root. It
 // `REPROTECT`s `*saved` in `saved_idx` only if the push replaces the parent, else the env slot or a
 // root (the singleton, `R_NilValue`) keeps it.
+/// The binding cell of `symbol` in `env` that a store can write in place, or `NULL`.
+static ALWAYS_INLINE SEXP Fir_writable_cell(SEXP symbol, SEXP env) {
+  if (env == R_GlobalEnv || env == R_BaseEnv || env == R_BaseNamespace) {
+    return NULL;
+  }
+  SEXP cell = R_findVarLocInFrame(env, symbol).cell;
+  return cell == NULL || cell == R_NilValue || BINDING_IS_LOCKED(cell) || IS_ACTIVE_BINDING(cell)
+             ? NULL
+             : cell;
+}
+
+#define FIR_DEFINE_STORE(NAME, CTYPE, SEXPTYPE, SET, BOX)                                          \
+  static inline void Fir_store_##NAME(SEXP symbol, CTYPE value, SEXP env) {                        \
+    SEXP cell = Fir_writable_cell(symbol, env);                                                    \
+    if (cell == NULL) {                                                                            \
+      Rf_defineVar(symbol, PROTECT(BOX(value)), env);                                              \
+      UNPROTECT(1);                                                                                \
+      return;                                                                                      \
+    }                                                                                              \
+    if (BNDCELL_TAG(cell) != SEXPTYPE) {                                                           \
+      INIT_BNDCELL(cell, SEXPTYPE);                                                                \
+    }                                                                                              \
+    SET(cell, value);                                                                              \
+    SET_MISSING(cell, 0);                                                                          \
+  }
+FIR_DEFINE_STORE(real, double, REALSXP, SET_BNDCELL_DVAL, Rf_ScalarReal)
+FIR_DEFINE_STORE(int, int, INTSXP, SET_BNDCELL_IVAL, Rf_ScalarInteger)
+FIR_DEFINE_STORE(lgl, int, LGLSXP, SET_BNDCELL_LVAL, Rf_ScalarLogical)
+#undef FIR_DEFINE_STORE
+
 static ALWAYS_INLINE bool Fir_push_env_elided(SEXP *env, SEXP *saved, PROTECT_INDEX saved_idx) {
   if (Fir_env_pushed_from_r == *env && !Fir_env_push_suppressed) {
     Fir_env_push_suppressed = true;

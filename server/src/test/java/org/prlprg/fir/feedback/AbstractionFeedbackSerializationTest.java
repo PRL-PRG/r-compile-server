@@ -2,11 +2,13 @@ package org.prlprg.fir.feedback;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.prlprg.fir.interpret.internal.Builtins.registerBuiltins;
 
 import java.util.Objects;
 import org.intellij.lang.annotations.Language;
 import org.junit.jupiter.api.Test;
+import org.prlprg.fir.interpret.InterpretException;
 import org.prlprg.fir.interpret.internal.InternalInterpreter;
 import org.prlprg.fir.ir.ParseUtil;
 import org.prlprg.fir.ir.abstraction.Abstraction;
@@ -49,6 +51,46 @@ class AbstractionFeedbackSerializationTest {
         }
       }
       """;
+
+  /// `main` stops while running, after `escape` returned an unforced promise and `done` returned.
+  @Language("FIR")
+  private static final String STOPPED_MODULE =
+      """
+      fun main() {
+        () -+> V {
+          p: p(v1(I) +) = escape< -+> p(v1(I) +) >();
+          d: V = done< -+> V >();
+          raise "stop";
+        }
+      }
+
+      fun escape() {
+        () -+> p(v1(I) +) {
+          r:p(v1(I) +) = prom<v1(I) +>{ return <int 42>; };
+          return r;
+        }
+      }
+
+      fun done() {
+        () -+> V {
+          return <int 1>;
+        }
+      }
+      """;
+
+  @Test
+  void stoppedRunMarksPartialVersions() {
+    var module = ParseUtil.parseModule(STOPPED_MODULE);
+    var interpreter = new InternalInterpreter(module);
+    assertThrows(InterpretException.class, () -> interpreter.call("main"));
+
+    var copy = MockModuleFeedback.deepCopy(module, interpreter.feedback());
+    for (var name : new String[] {"main", "escape", "done"}) {
+      var baseline =
+          Objects.requireNonNull(copy.first().localFunction(Variable.named(name))).baseline();
+      assertEquals(!name.equals("done"), copy.second().get(baseline).isPartial(), name);
+    }
+  }
 
   @Test
   void escapingPromisePositionRoundTrips() {

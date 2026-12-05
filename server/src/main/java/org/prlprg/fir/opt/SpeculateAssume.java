@@ -24,6 +24,7 @@ import org.prlprg.fir.ir.assumption.AssumeLoadVar;
 import org.prlprg.fir.ir.assumption.AssumeType;
 import org.prlprg.fir.ir.assumption.Assumption;
 import org.prlprg.fir.ir.callee.DynamicCallee;
+import org.prlprg.fir.ir.callee.StaticFnCallee;
 import org.prlprg.fir.ir.cfg.BB;
 import org.prlprg.fir.ir.expression.Assume;
 import org.prlprg.fir.ir.expression.Call;
@@ -36,11 +37,13 @@ import org.prlprg.fir.ir.instruction.Use;
 import org.prlprg.fir.ir.module.Function;
 import org.prlprg.fir.ir.module.Module;
 import org.prlprg.fir.ir.type.Concreteness;
+import org.prlprg.fir.ir.type.Kind;
 import org.prlprg.fir.ir.type.Promisity;
 import org.prlprg.fir.ir.type.Type;
 import org.prlprg.fir.ir.variable.AssigneeOf;
 import org.prlprg.fir.ir.variable.NamedVariable;
 import org.prlprg.fir.ir.variable.Register;
+import org.prlprg.sexp.LangSXP;
 
 /// Insert assumptions that feedback suggests will always pass.
 ///
@@ -62,6 +65,10 @@ import org.prlprg.fir.ir.variable.Register;
 /// Also, a `ldf` of a `builtins.fir` function that never ran in a version with enough calls gets
 /// an [AssumeFunction] of the builtin (see [#neverRunBuiltinCallee]), so a cold call of e.g.
 /// `bitwXor` is static and doesn't keep the environment reflective.
+///
+/// The type assumed for the result of a `:` is never a scalar, unless both bounds are the same
+/// (see [#anyLengthIfRange]): `bench_shootout_pidigits_orbit`'s warmup only makes ranges
+/// of one element, and its benchmark call makes longer ones.
 ///
 /// By default, this optimization doesn't run on baseline versions, since if we deoptimize from
 /// baseline we don't have anywhere to go that isn't FIŘ.
@@ -131,6 +138,38 @@ public final class SpeculateAssume extends AbstractionOptimization {
                         && use.instruction() instanceof Statement s
                         && s.expression() instanceof Call(DynamicCallee _));
     return onlyDynamicCallee && !storedNames.get().contains(name) ? builtin : null;
+  }
+
+  /// `type` with any length in place of one, if `register` is the result of a `:` whose bounds
+  /// may differ. The length depends on the bounds' values, which a warmup may never vary.
+  ///
+  /// The bounds are the same if they are the same argument, or the same symbol or constant in the
+  /// source (`j:j`).
+  private static Type anyLengthIfRange(Register register, Type type) {
+    if (!(type.kind() instanceof Kind.PrimitiveVector(var isScalar, var primitive)
+        && isScalar
+        && register instanceof AssigneeOf assignee)) {
+      return type;
+    }
+    var colon = assignee.statement();
+    var source = colon.source();
+    var sameBounds =
+        colon.argCount() == 3 && colon.arg(1).equals(colon.arg(2))
+            || source != null
+                && source.funNameIs(":")
+                && source.args().size() == 2
+                && !(source.arg(0) instanceof LangSXP)
+                && source.arg(0).equals(source.arg(1));
+    if (colon.expression() instanceof Call(StaticFnCallee callee)
+        && ElideRangeRead.isBuiltin(callee, ":")
+        && !sameBounds) {
+      return new Type(
+          new Kind.PrimitiveVector(false, primitive),
+          type.promisity(),
+          type.ownership(),
+          type.concreteness());
+    }
+    return type;
   }
 
   /// The names that a `st` in an evaluated version of `module` stores (including parameters).
@@ -228,6 +267,8 @@ public final class SpeculateAssume extends AbstractionOptimization {
           typeFeedback = Type.ANY_SEXP;
         }
       }
+
+      typeFeedback = anyLengthIfRange(register, typeFeedback);
 
       // Whether the register's declared type is already at least as precise as the feedback, so
       // an `AssumeType` would tell us nothing -- or actively lose ground.

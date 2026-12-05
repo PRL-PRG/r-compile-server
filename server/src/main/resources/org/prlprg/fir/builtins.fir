@@ -76,6 +76,30 @@ fun `/`(lhs, rhs) {
   (lhs:R, rhs:I) --> R { ... }
 }
 
+fun `%%`(lhs, rhs) {
+  (lhs:*@!, rhs:*@!) -+> V { ... }
+  (lhs:v1(I), rhs:v1(I)) --> v1(I) { ... }
+  @signals (lhs:v1(R), rhs:v1(R)) --> v1(R) { ... }
+  @signals (lhs:v1(I), rhs:v1(R)) --> v1(R) { ... }
+  @signals (lhs:v1(R), rhs:v1(I)) --> v1(R) { ... }
+  (lhs:I, rhs:I) --> I { ... }
+  @signals (lhs:R, rhs:R) --> R { ... }
+  @signals (lhs:I, rhs:R) --> R { ... }
+  @signals (lhs:R, rhs:I) --> R { ... }
+}
+
+fun `%/%`(lhs, rhs) {
+  (lhs:*@!, rhs:*@!) -+> V { ... }
+  (lhs:v1(I), rhs:v1(I)) --> v1(I) { ... }
+  (lhs:v1(R), rhs:v1(R)) --> v1(R) { ... }
+  (lhs:v1(I), rhs:v1(R)) --> v1(R) { ... }
+  (lhs:v1(R), rhs:v1(I)) --> v1(R) { ... }
+  (lhs:I, rhs:I) --> I { ... }
+  (lhs:R, rhs:R) --> R { ... }
+  (lhs:I, rhs:R) --> R { ... }
+  (lhs:R, rhs:I) --> R { ... }
+}
+
 fun `^`(lhs, rhs) {
   (lhs:*@!, rhs:*@!) -+> V { ... }
   @signals (lhs:v(I), rhs:v(I)) --> v(R) { ... }
@@ -173,16 +197,22 @@ fun `==`(lhs, rhs) {
   (lhs:v1(L), rhs:v1(L)) --> v1(L) { ... }
   (lhs:v1(I), rhs:v1(I)) --> v1(L) { ... }
   (lhs:v1(R), rhs:v1(R)) --> v1(L) { ... }
+  (lhs:v1(I), rhs:v1(R)) --> v1(L) { ... }
+  (lhs:v1(R), rhs:v1(I)) --> v1(L) { ... }
   (lhs:v1(S), rhs:v1(S)) --> v1(L) { ... }
   (lhs:*@!, rhs:*@!) --> L { ... }
   (lhs:*@!, rhs:*@!) --> B { ... }
   (lhs:L, rhs:L) --> L { ... }
   (lhs:I, rhs:I) --> L { ... }
   (lhs:R, rhs:R) --> L { ... }
+  (lhs:I, rhs:R) --> L { ... }
+  (lhs:R, rhs:I) --> L { ... }
   (lhs:S, rhs:S) --> L { ... }
   (lhs:L, rhs:L) --> B { ... }
   (lhs:I, rhs:I) --> B { ... }
   (lhs:R, rhs:R) --> B { ... }
+  (lhs:I, rhs:R) --> B { ... }
+  (lhs:R, rhs:I) --> B { ... }
   (lhs:S, rhs:S) --> B { ... }
 }
 
@@ -195,16 +225,22 @@ fun `!=`(lhs, rhs) {
   (lhs:v1(L), rhs:v1(L)) --> v1(L) { ... }
   (lhs:v1(I), rhs:v1(I)) --> v1(L) { ... }
   (lhs:v1(R), rhs:v1(R)) --> v1(L) { ... }
+  (lhs:v1(I), rhs:v1(R)) --> v1(L) { ... }
+  (lhs:v1(R), rhs:v1(I)) --> v1(L) { ... }
   (lhs:v1(S), rhs:v1(S)) --> v1(L) { ... }
   (lhs:*@!, rhs:*@!) --> L { ... }
   (lhs:*@!, rhs:*@!) --> B { ... }
   (lhs:L, rhs:L) --> L { ... }
   (lhs:I, rhs:I) --> L { ... }
   (lhs:R, rhs:R) --> L { ... }
+  (lhs:I, rhs:R) --> L { ... }
+  (lhs:R, rhs:I) --> L { ... }
   (lhs:S, rhs:S) --> L { ... }
   (lhs:L, rhs:L) --> B { ... }
   (lhs:I, rhs:I) --> B { ... }
   (lhs:R, rhs:R) --> B { ... }
+  (lhs:I, rhs:R) --> B { ... }
+  (lhs:R, rhs:I) --> B { ... }
   (lhs:S, rhs:S) --> B { ... }
 }
 

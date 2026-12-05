@@ -177,6 +177,9 @@ public final class InternalInterpreter implements Interpreter {
 
   // Feedback (part of state but not depended on by [Interpreter], only updated).
   private final MockModuleFeedback feedback;
+  /// Versions that made a non-static closure, whose calls (after the run stops) could access their
+  /// environments.
+  private final Set<Abstraction> madeClosures = new LinkedHashSet<>();
   private final CheckpointTrace checkpointTrace = new CheckpointTrace();
 
   /// Interpret the module in a global environment containing only its functions.
@@ -391,12 +394,27 @@ public final class InternalInterpreter implements Interpreter {
 
       return call(function, null, globalEnv, List.of(arguments));
     } catch (InternalInterpretException | CancellationException e) {
+      markStopped();
       throw e;
     } catch (Throwable e) {
+      markStopped();
       throw fail("Unhandled interpreter crash", e);
     } finally {
       evaluateRanFallbacks();
     }
+  }
+
+  /// Mark [partial][AbstractionFeedback#markPartial()] each version whose unforced promise or
+  /// non-static closure could still run after the run stopped. The frames that didn't finish
+  /// are marked in [#run(StackFrame, CFG, Abstraction)].
+  private void markStopped() {
+    promises.forEach(
+        (sexp, code) -> {
+          if (((PromSXP) sexp).boundVal() == null) {
+            feedback.get(code.scope).markPartial();
+          }
+        });
+    madeClosures.forEach(version -> feedback.get(version).markPartial());
   }
 
   /// Evaluate every unevaluated version whose fallback ran during the top-level call that just
@@ -627,44 +645,51 @@ public final class InternalInterpreter implements Interpreter {
     stack.push(frame);
 
     var deopted = false;
-    while (true) {
-      // So an interrupt (e.g. a test timeout) stops a program that loops forever.
-      if (Thread.currentThread().isInterrupted()) {
-        throw new CancellationException("Interpreter thread interrupted");
-      }
-      var nextControl = cursor.iterateCurrentBb1(this::run, this::run);
+    try {
+      while (true) {
+        // So an interrupt (e.g. a test timeout) stops a program that loops forever.
+        if (Thread.currentThread().isInterrupted()) {
+          throw new CancellationException("Interpreter thread interrupted");
+        }
+        var nextControl = cursor.iterateCurrentBb1(this::run, this::run);
 
-      switch (nextControl) {
-        case ControlFlow.Goto(var nextTarget) -> {
-          cursor.moveToStart(nextTarget.bb());
-          bindPhiArguments(nextTarget);
-        }
-        case ControlFlow.Return(var value) -> {
-          var f = stack.pop();
-          assert f == frame : "stack imbalance";
-          frame.exit();
-          // Set right before returning, because nested `run`s (from calls in statements)
-          // overwrite it (and consume it before we iterate any further instruction).
-          lastRunDeopted = deopted;
-          return value;
-        }
-        case ControlFlow.Deopt(var pc, var deoptStack) -> {
-          // Only evaluated here, so a version that never deoptimizes doesn't evaluate the
-          // baseline.
-          var deoptRestoreCfg =
-              deoptRestore == null || deoptRestore.isStub() ? null : deoptRestore.body();
-          if (cursor.cfg() == deoptRestoreCfg) {
-            throw fail("Can't restore from the same CFG we deoptimized from");
+        switch (nextControl) {
+          case ControlFlow.Goto(var nextTarget) -> {
+            cursor.moveToStart(nextTarget.bb());
+            bindPhiArguments(nextTarget);
           }
+          case ControlFlow.Return(var value) -> {
+            var f = stack.pop();
+            assert f == frame : "stack imbalance";
+            frame.exit();
+            // Set right before returning, because nested `run`s (from calls in statements)
+            // overwrite it (and consume it before we iterate any further instruction).
+            lastRunDeopted = deopted;
+            return value;
+          }
+          case ControlFlow.Deopt(var pc, var deoptStack) -> {
+            // Only evaluated here, so a version that never deoptimizes doesn't evaluate the
+            // baseline.
+            var deoptRestoreCfg =
+                deoptRestore == null || deoptRestore.isStub() ? null : deoptRestore.body();
+            if (cursor.cfg() == deoptRestoreCfg) {
+              throw fail("Can't restore from the same CFG we deoptimized from");
+            }
 
-          cursor = restoreDeopt(pc, deoptStack, deoptRestoreCfg);
-          frame.exit();
-          frame.enter(cursor, feedback);
-          frame.markDeoptRestored();
-          deopted = true;
-          System.out.println("DEOPT");
+            cursor = restoreDeopt(pc, deoptStack, deoptRestoreCfg);
+            frame.exit();
+            frame.enter(cursor, feedback);
+            frame.markDeoptRestored();
+            deopted = true;
+            System.out.println("DEOPT");
+          }
         }
       }
+    } catch (Throwable e) {
+      // The call didn't finish, so what the rest of it would have done is unrecorded.
+      feedback.get(cfg.scope()).markPartial();
+      feedback.get(cursor.cfg().scope()).markPartial();
+      throw e;
     }
   }
 
@@ -825,9 +850,13 @@ public final class InternalInterpreter implements Interpreter {
         checkType(value, type, "cast");
         yield value;
       }
-      case Closure(var isStatic, var codeRef) ->
-          new Value.Sexp(
-              closureStub(codeRef.get(), isStatic ? globalEnv : topFrame().environment()));
+      case Closure(var isStatic, var codeRef) -> {
+        if (!isStatic) {
+          madeClosures.add(topFrame().scope());
+        }
+        yield new Value.Sexp(
+            closureStub(codeRef.get(), isStatic ? globalEnv : topFrame().environment()));
+      }
       case Dup _ -> {
         var value = run(statement.arg(0));
 
@@ -902,33 +931,17 @@ public final class InternalInterpreter implements Interpreter {
       }
       case Promise promise -> new Value.Sexp(promiseStub(statement.assignee(), promise));
       case ReflectiveLoad(var variable) -> {
-        var promValue = run(statement.arg(0));
-
-        if (!(promValue instanceof Value.Sexp(var promSexp)
-            && promSexp instanceof PromSXP promise)) {
-          throw fail("Can't reflective load in non-promise: " + promValue);
-        }
-        var env = promise.env();
-        recordReflectiveEnv(env);
-
+        var env = reflectiveEnv(run(statement.arg(0)));
         yield env.getLocal(variable.name())
             .map(Value.Sexp::new)
             .orElseThrow(() -> fail("Unbound variable in promise environment: " + variable.name()));
       }
       case ReflectiveStore(var variable) -> {
-        var promValue = run(statement.arg(0));
+        var env = reflectiveEnv(run(statement.arg(0)));
         var valueValue = run(statement.arg(1));
-
-        if (!(promValue instanceof Value.Sexp(var promSexp)
-            && promSexp instanceof PromSXP promise)) {
-          throw fail("Can't reflective store in non-promise: " + promValue);
-        }
         if (!(valueValue instanceof Value.Sexp(var valueSexp))) {
           throw fail("Can't reflective store non-SEXP value: " + valueValue);
         }
-        var env = promise.env();
-        recordReflectiveEnv(env);
-
         env.set(variable.name(), valueSexp);
         yield null;
       }
@@ -1942,6 +1955,20 @@ public final class InternalInterpreter implements Interpreter {
     return calls.get(index).environment();
   }
 
+  /// The environment of `promValue` for `r$x` or `r$x = a`, which are only defined on an unforced
+  /// promise.
+  private EnvSXP reflectiveEnv(Value promValue) {
+    if (!(promValue instanceof Value.Sexp(var promSexp) && promSexp instanceof PromSXP promise)) {
+      throw fail("Can't reflectively access a non-promise: " + promValue);
+    }
+    if (promise.boundVal() != null) {
+      throw fail("reflective access to a forced promise");
+    }
+    var env = promise.env();
+    recordReflectiveEnv(env);
+    return env;
+  }
+
   /// Records that `env` was reflectively accessed: if it's a tracked user environment (created by
   /// an [MkEnv]), marks its `mkenv` [reflective][AbstractionFeedback#reflectiveEnvs] in its closure
   /// version's feedback.
@@ -2058,14 +2085,17 @@ public final class InternalInterpreter implements Interpreter {
   /// Returns a [PromSXP] wrapping the [Promise], which can be forced by the interpreter.
   ///
   /// The [PromSXP]'s code is the promise's source expression, or the wrapped value (see
-  /// [Promise#wrappedValue()]), or else a stub that [#isPromiseCodeStub(SEXP)] recognizes.
+  /// [Promise#wrappedValue()]), or else a stub that [#isPromiseCodeStub(SEXP)] recognizes. An
+  /// [eager][Promise#eager] promise is created forced.
   public PromSXP promiseStub(@Nullable Register assignee, Promise promExpr) {
     var wrapped = promExpr.wrappedValue();
+    var wrappedSexp =
+        wrapped != null && run(wrapped) instanceof Value.Sexp(var value) ? value : null;
     SEXP codeStub;
     if (promExpr.expr() != null) {
       codeStub = promExpr.expr();
-    } else if (wrapped != null && run(wrapped) instanceof Value.Sexp(var value)) {
-      codeStub = value;
+    } else if (wrappedSexp != null) {
+      codeStub = wrappedSexp;
     } else {
       codeStub =
           SEXPs.lang(
@@ -2073,7 +2103,11 @@ public final class InternalInterpreter implements Interpreter {
               SEXPs.lang(SEXPs.symbol("promise"), SEXPs.integer(promExpr.hashCode())));
     }
     var frame = topFrame();
-    var sexp = SEXPs.promise(codeStub, frame.environment());
+    var sexp =
+        SEXPs.promise(
+            codeStub,
+            promExpr.eager() ? Objects.requireNonNull(wrappedSexp) : SEXPs.UNBOUND_VALUE,
+            frame.environment());
     var promCode =
         new PromiseCode(promExpr, frame, assignee, frame.scope(), frame.currentStatement());
     promises.put(sexp, promCode);
