@@ -31,5 +31,5 @@ The `bench_<category>_<name>.R` examples are ports of the programs of rbenchmark
 An option on the first lines of the example marks each failure. Remove the mark when its condition is true.
 
 - `bench_shootout_pidigits` has `#? [opt.fir2c.opt.eval]noEval`.
-  - Cause: the optimized C evaluation stops at the R timeout of 120 s. The compiled code is not slow. The run requests 88 lazy versions, and each request optimizes the whole module again (about 1.65 s each).
+  - Cause: the optimized C evaluation takes about 146 s alone, close to the R timeout of 240 s (`R_EVAL_TIMEOUT`) under full-suite load. The compiled code is not slow. The run requests 88 lazy versions, and each request optimizes the whole module again (about 1.65 s each).
   - Remove the mark when a version request optimizes only what the new version affects. The mark skips the test, so it does not show the fix: remove the mark and run `FirAfterOpt2CTest#testEval` to check.
