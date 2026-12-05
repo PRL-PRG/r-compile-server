@@ -230,6 +230,54 @@ class SpeculateAssumeTest {
     assertFalse(printed.contains("if c then"), "the `if` should read the constant:\n" + printed);
   }
 
+  /// `bench_shootout_pidigits_orbit`: the warmup's `(y_len+1):x_len` always has one element, and
+  /// the benchmark's has 51.
+  @Test
+  void colonResult_scalarFeedback_assumesVector() {
+    var module = colonModule("(m, n)");
+
+    assertTrue(run(module, "x", "v1(I)"));
+    var printed = Printer.toString(module);
+    assertTrue(printed.contains("x ?: v(I)"), "the assume should be a vector:\n" + printed);
+  }
+
+  @Test
+  void colonOfOneArgument_scalarFeedback_assumesScalar() {
+    var module = colonModule("(m, m)");
+
+    assertTrue(run(module, "x", "v1(I)"));
+    var printed = Printer.toString(module);
+    assertTrue(printed.contains("x ?: v1(I)"), "`m:m` has one element:\n" + printed);
+  }
+
+  /// `bench_shootout_fasta_c`: `line_buffer[j:j]` loads `j` twice.
+  @Test
+  void colonOfOneSourceSymbol_scalarFeedback_assumesScalar() {
+    var module = colonModule("(m, n) in <lang `:`(j, j)>");
+
+    assertTrue(run(module, "x", "v1(I)"));
+    var printed = Printer.toString(module);
+    assertTrue(printed.contains("x ?: v1(I)"), "`j:j` has one element:\n" + printed);
+  }
+
+  private static Module colonModule(String argsAndSource) {
+    return ParseUtil.parseModule(
+        """
+        fun main(m, n) {
+          (m:*, n:*) -+> V { ... }
+          (m:R, n:R) -+> V {
+            x: V = `:`< R,R --> V >%s;
+            check L0() else D0();
+          L0():
+            return x;
+          D0():
+            deopt 0 [];
+          }
+        }
+        """
+            .formatted(argsAndSource));
+  }
+
   /// `bench_awf_mandelbrot`: the warmup never reaches the `bitwXor` call that the benchmark runs.
   @Test
   void neverRunBuiltinLoad_inWarmVersion_assumesBuiltin() {
