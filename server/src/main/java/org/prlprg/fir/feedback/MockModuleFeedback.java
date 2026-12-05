@@ -65,12 +65,10 @@ public class MockModuleFeedback implements ModuleFeedback {
     feedbacks.put(dst, srcFeedback.copy(src, dst));
   }
 
-  /// Mark every recorded version [partial][AbstractionFeedback#markPartial()] if none is, for
-  /// feedback of a run that stopped early but was recorded before versions were marked.
-  public void markAllPartialIfNone() {
-    if (feedbacks.values().stream().noneMatch(AbstractionFeedback::isPartial)) {
-      feedbacks.values().forEach(AbstractionFeedback::markPartial);
-    }
+  /// Mark every recorded version [partial][AbstractionFeedback#markPartial()], for feedback of a
+  /// run that stopped early: the rest of the run could call each version, without a record.
+  public void markAllPartial() {
+    feedbacks.values().forEach(AbstractionFeedback::markPartial);
   }
 
   /// Record that the run that recorded this didn't record subscripts (see
