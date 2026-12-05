@@ -40,6 +40,7 @@ import org.prlprg.fir.ir.instruction.Unreachable;
 import org.prlprg.fir.ir.type.Concreteness;
 import org.prlprg.fir.ir.type.Effects;
 import org.prlprg.fir.ir.variable.AssigneeOf;
+import org.prlprg.fir.ir.variable.Register;
 import org.prlprg.session.GNURSession;
 
 /// Infer the effects of [CFG]s, [Instruction]s, and [Statement]s.
@@ -126,7 +127,8 @@ public final class InferEffects implements Analysis {
   /// would, must not.
   ///
   /// So can a call of a `@signals` builtin version, a call of a module function (whose body this
-  /// doesn't look into), a `force` of a promise whose body can or isn't known, and a load of a
+  /// doesn't look into), a `force` of a promise whose body can or isn't known or that `r$x` reads
+  /// or writes (an error after the force), and a load of a
   /// variable that may be unbound ("object 'x' not found"; [org.prlprg.fir.opt.Cleanup] removes
   /// an unused load whose value [org.prlprg.fir.analyze.resolve.OriginAnalysis] knows).
   ///
@@ -147,10 +149,21 @@ public final class InferEffects implements Analysis {
           case Force _ ->
               !(statement.arg(0).variable() instanceof AssigneeOf promise
                   && promise.statement().expression() instanceof Promise(_, _, var code, _, _, _)
-                  && !maySignal(code));
+                  && !maySignal(code)
+                  && !isReflectedOn(promise));
           case Load(var loadType, _) -> loadType != LoadType.BASE_FUN;
           default -> false;
         };
+  }
+
+  /// Whether `promise` is the target of an `r$x` or `r$x = a`.
+  public static boolean isReflectedOn(Register promise) {
+    return promise.uses().stream()
+        .anyMatch(
+            use ->
+                use.instruction() instanceof Statement s
+                    && (s.expression() instanceof ReflectiveLoad
+                        || s.expression() instanceof ReflectiveStore));
   }
 
   /// Whether some instruction of `cfg` can warn or raise an error (see [#maySignal(Statement)]).

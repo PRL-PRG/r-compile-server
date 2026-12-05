@@ -900,15 +900,14 @@ SEXP Fir_force(SEXP promise) {
       SEXP forced = Fir_eval_promise(
           global_data->eval, PRENV(promise), R_ExternalPtrProtected(PRCODE(promise)));
       SET_PRVALUE(promise, forced);
-      // Unlike R's `forcePromise`, keep the environment: it's only dropped there so the GC can
-      // collect it, but FIŘ's reflective promise accesses (`Fir_reflective_load`/`_store`, i.e.
-      // `p$x`) read and write that environment, and the interpreter -- which the snapshot tests
-      // compare against -- keeps it too.
-      // TODO: drop reflective access, because we never compile it, and this is a duct-tape
-      //  solution, not fixing if the promise is forced by R
     } else {
       forcePromise(promise);
     }
+  }
+  // As R's `forcePromise`: `missing` then no longer looks the expression up in the environment, and
+  // `r$x` raises an error. Also for a `Fir_mk_value_promise`, which is evaluated before its force.
+  if (PRENV(promise) != R_NilValue) {
+    SET_PRENV(promise, R_NilValue);
   }
 
   ASSERT(PROMISE_IS_EVALUATED(promise) && TYPEOF(PRVALUE(promise)) != PROMSXP, "promise not fully forced?");
@@ -993,8 +992,9 @@ SEXP Fir_from_r_arg(SEXP env, SEXP symbol, bool keep_promise) {
 SEXP Fir_reflective_load(SEXP promise, SEXP symbol) {
   Fir_assert_symbol(symbol, "reflective_load symbol");
   ASSERT(TYPEOF(promise) == PROMSXP, "reflective_load requires a promise");
-  // A promise R itself forced (or one whose environment was elided) has no environment left, and
-  // `R_NilValue` isn't an environment: passing it on reads/writes the NULL object's fields.
+  if (PRENV(promise) == R_NilValue) {
+    Rf_error("reflective access to a forced promise");
+  }
   ASSERT(TYPEOF(PRENV(promise)) == ENVSXP,
          "reflective_load requires a promise with an environment");
 
@@ -1008,7 +1008,9 @@ SEXP Fir_reflective_load(SEXP promise, SEXP symbol) {
 SEXP Fir_reflective_store(SEXP promise, SEXP symbol, SEXP value) {
   Fir_assert_symbol(symbol, "reflective_store symbol");
   ASSERT(TYPEOF(promise) == PROMSXP, "reflective_store requires a promise");
-  // See `Fir_reflective_load`.
+  if (PRENV(promise) == R_NilValue) {
+    Rf_error("reflective access to a forced promise");
+  }
   ASSERT(TYPEOF(PRENV(promise)) == ENVSXP,
          "reflective_store requires a promise with an environment");
 

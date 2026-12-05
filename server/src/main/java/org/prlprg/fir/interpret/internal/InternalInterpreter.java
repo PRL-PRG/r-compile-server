@@ -931,33 +931,17 @@ public final class InternalInterpreter implements Interpreter {
       }
       case Promise promise -> new Value.Sexp(promiseStub(statement.assignee(), promise));
       case ReflectiveLoad(var variable) -> {
-        var promValue = run(statement.arg(0));
-
-        if (!(promValue instanceof Value.Sexp(var promSexp)
-            && promSexp instanceof PromSXP promise)) {
-          throw fail("Can't reflective load in non-promise: " + promValue);
-        }
-        var env = promise.env();
-        recordReflectiveEnv(env);
-
+        var env = reflectiveEnv(run(statement.arg(0)));
         yield env.getLocal(variable.name())
             .map(Value.Sexp::new)
             .orElseThrow(() -> fail("Unbound variable in promise environment: " + variable.name()));
       }
       case ReflectiveStore(var variable) -> {
-        var promValue = run(statement.arg(0));
+        var env = reflectiveEnv(run(statement.arg(0)));
         var valueValue = run(statement.arg(1));
-
-        if (!(promValue instanceof Value.Sexp(var promSexp)
-            && promSexp instanceof PromSXP promise)) {
-          throw fail("Can't reflective store in non-promise: " + promValue);
-        }
         if (!(valueValue instanceof Value.Sexp(var valueSexp))) {
           throw fail("Can't reflective store non-SEXP value: " + valueValue);
         }
-        var env = promise.env();
-        recordReflectiveEnv(env);
-
         env.set(variable.name(), valueSexp);
         yield null;
       }
@@ -1969,6 +1953,20 @@ public final class InternalInterpreter implements Interpreter {
       throw fail("`sys.frame(" + which + ")`: no such frame");
     }
     return calls.get(index).environment();
+  }
+
+  /// The environment of `promValue` for `r$x` or `r$x = a`, which are only defined on an unforced
+  /// promise.
+  private EnvSXP reflectiveEnv(Value promValue) {
+    if (!(promValue instanceof Value.Sexp(var promSexp) && promSexp instanceof PromSXP promise)) {
+      throw fail("Can't reflectively access a non-promise: " + promValue);
+    }
+    if (promise.boundVal() != null) {
+      throw fail("reflective access to a forced promise");
+    }
+    var env = promise.env();
+    recordReflectiveEnv(env);
+    return env;
   }
 
   /// Records that `env` was reflectively accessed: if it's a tracked user environment (created by

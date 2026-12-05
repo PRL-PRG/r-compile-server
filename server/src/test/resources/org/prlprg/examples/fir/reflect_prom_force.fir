@@ -1,5 +1,3 @@
-#? [fir2c.eval]noEval
-# TODO: Fix in fir2c.eval
 fun main() {
   () -+> v(I) {
     mkenv;
@@ -8,13 +6,13 @@ fun main() {
     r1: p(v1(I) -) = prom<v1(I) ->{
       return <int 42>;
     };
-    f%< p(v1(I) +) -+> v1(I) >(r1);
     r2: p(v1(I) +) = prom<v1(I) +>{
       r3: v(I)o = v(I)[3, 4, 5];
       r1$x = r3;
       return <int 42>;
     };
     f%< p(v1(I) +) -+> v1(I) >(r2);
+    f%< p(v1(I) +) -+> v1(I) >(r1);
     rx0: * = ld x;
     rx1: v(I) = rx0 as v(I);
     popenv;
