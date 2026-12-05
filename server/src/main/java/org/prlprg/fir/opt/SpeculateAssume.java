@@ -156,6 +156,7 @@ public final class SpeculateAssume extends AbstractionOptimization {
     var sameBounds =
         colon.argCount() == 3 && colon.arg(1).equals(colon.arg(2))
             || source != null
+                && source.funNameIs(":")
                 && source.args().size() == 2
                 && !(source.arg(0) instanceof LangSXP)
                 && source.arg(0).equals(source.arg(1));
