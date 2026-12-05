@@ -274,7 +274,7 @@ Subscripts are 0-based, unlike R's, which are 1-based, and must be unboxed integ
 - Store to environment: `st x = a`, `st-super x = a`. The stored argument can't be a `consume`.
 - Reflective operations: `r$x`, `r$x = a` (`r` is a register holding a *promise*, `x` is the name of the variable that is reflectively stored or loaded in the promise's environment)
   - They are defined only on an unforced promise. On a forced promise, they raise an error. The backends clear the environment of a promise when they force it, as GNU-R's `forcePromise` does. So `missing` no longer looks the promise's expression up in that environment.
-  - So a `force` of a promise that `r$x` reads or writes can signal (`InferEffects#maySignal`), and `Inline` does not inline it.
+  - So a `force` of a promise that `r$x` reads or writes can signal (`InferEffects#maySignal`), and `Inline` does not inline it. This sees only an `r$x` on the promise's own register: if a callee that is not inlined does the `r$x`, an optimization can still remove the error.
 
 ### Misc Operations
 
