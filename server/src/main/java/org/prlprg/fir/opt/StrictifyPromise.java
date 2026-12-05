@@ -630,11 +630,6 @@ public final class StrictifyPromise extends AbstractionOptimization {
       // Its parameters' uses aren't known until it's evaluated.
       return true;
     }
-    return version.parameters().get(argIndex).uses().stream()
-        .anyMatch(
-            use ->
-                use.instruction() instanceof Statement s
-                    && (s.expression() instanceof ReflectiveLoad
-                        || s.expression() instanceof ReflectiveStore));
+    return InferEffects.isReflectedOn(version.parameters().get(argIndex));
   }
 }

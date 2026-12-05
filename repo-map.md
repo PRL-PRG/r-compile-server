@@ -726,12 +726,14 @@ Paths are from the repository root. Keep this file current when you add, move, o
 - `.../examples/R/promise_site_code.R` — Promises without captures, which share one code object for their site (`Fir_promise_site_code`): forced in a loop, and kept by a closure past their creator (`gcTorture`).
 - `.../examples/R/rep_param_length.R` — `rep(1.5, len)` tests if the promise of `len` is missing, which reads its expression: the `StrictifyPromise` wrapper of an unboxed parameter must stay an evaluated value promise (`SchedulePure` and `DeferIntoPromise` keep the `box` out of it).
 - `.../examples/fir/promise_wraps_constant.fir` — A promise without a source expression that only returns a constant is created evaluated too: `rep(1.5, len)` reads its expression.
+- `.../examples/fir/reflect_prom_forced_error.fir` — `r$x` on a forced promise raises an error, also after optimization (`Inline`, `InferEffects#maySignal`).
 - `.../examples/R/subscript_default_method.R` — Subscripts that the fir2c runtime sends straight to the default method of `[`, `[[`, `[<-` and `[[<-`, and S3 targets that must still dispatch (`gcTorture`).
 - `.../examples/R/subscript_scalar_edges.R` — Scalar subscripts at the edges of the fir2c runtime's paths without an argument list: indices out of range or not scalar, targets with attributes, shared targets, coercing stores (`gcTorture`).
 - `.../examples/R/subscript_index_zero.R` — `x[i]` with `i` alternating between 0 and 2, so the optimizer must not select the `[` version that returns one element.
 - `.../examples/R/scalar_logical_and_or.R` — `&&` and `||` on the 9 pairs of logical scalars (TRUE, FALSE, NA) that comparisons give, for the typed `L,L` versions and their NA rules.
 - `.../examples/R/checkpoint_assume_after_box.R` — A checkpoint's assumptions stay in front of a `box` that `SchedulePure` defers to their first use after them (`gcTorture`; else the `ldf` assumption isn't checked and its register is garbage).
 - `.../examples/R/missing_promise_elided.R` — `missing` follows a promise into the caller's frame, so the caller's environment must stay materialized.
+- `.../examples/R/missing_after_force{,_real_frame}.R` — `missing` of a forced promise is FALSE, in an elided and in a real frame: forcing a compiled promise clears its environment (`Fir_force`).
 - `.../examples/R/missing_unknown_callee.R` — `seq.default` (a base closure, so a dynamic callee) calls `missing` on a promise of a symbol, which reads the caller's environment: it must not become non-reflective.
 - `.../examples/R/missing_string_branch.R` — `missing("x")` reads the binding of `x`, so its store must stay; and a default parameter's `missing` check (the `--> B` version).
 - `.../examples/R/elided_frame_after_error_caught_in_callee.R` — An error caught in an elided frame skips its pop; the jump to the catching context restores the elided depth and parent, so a later `gc()` collects that frame's parent.

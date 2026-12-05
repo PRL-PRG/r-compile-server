@@ -18,7 +18,6 @@ fun modify(r) {
     r0: v(I)o = v(I)[10, 20, 30];
     r$x = r0;
     r1: V = force r;
-    r$y = r1;
     return r1;
   }
 }

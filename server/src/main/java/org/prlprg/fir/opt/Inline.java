@@ -18,6 +18,7 @@ import org.prlprg.fir.analyze.cfg.CfgReachability;
 import org.prlprg.fir.analyze.resolve.EnvironmentLiveness;
 import org.prlprg.fir.analyze.resolve.NamedVariablesOf;
 import org.prlprg.fir.analyze.resolve.OriginAnalysis;
+import org.prlprg.fir.analyze.type.InferEffects;
 import org.prlprg.fir.feedback.AbstractionFeedback;
 import org.prlprg.fir.ir.abstraction.Abstraction;
 import org.prlprg.fir.ir.argument.Argument;
@@ -241,6 +242,11 @@ public final class Inline extends AbstractionOptimization {
           //  `force`, if the latter is `true` then `force` always occurs first).
           hasMaybeBeenForced = true;
         }
+      }
+
+      // `r$x` after the force raises an error, and on the trivial promise below it would not.
+      if (InferEffects.isReflectedOn(promiseReg)) {
+        return;
       }
 
       if (dominatingForceAssignee != null) {
