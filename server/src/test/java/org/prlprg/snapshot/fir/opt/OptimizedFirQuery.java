@@ -167,7 +167,7 @@ public record OptimizedFirQuery(Optimization optimization) implements GenFirQuer
         case Error(var message, _) -> {
           System.err.println(
               "Using PARTIAL INTERPRETER feedback (from crashed but successful run):\n" + message);
-          feedback.markAllPartialIfNone();
+          feedback.markAllPartial();
         }
       }
     } catch (SkipQueryException e) {
