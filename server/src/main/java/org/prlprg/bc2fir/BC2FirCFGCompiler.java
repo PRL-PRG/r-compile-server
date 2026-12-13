@@ -445,8 +445,14 @@ public final class BC2FirCFGCompiler {
     switch (instr) {
       case BcInstr.Return() -> {
         // A `return` in a call's arguments or an operand leaves the rest of the stacks, which
-        // GNU-R discards.
+        // GNU-R discards. So the value stack has at least the entries of the enclosing for loops.
         var retVal = pop();
+        if (!isDead) {
+          var forLoops = loopStack.stream().filter(l -> l.type == LoopType.FOR).count();
+          require(
+              stack.size() >= 2 * forLoops,
+              () -> "stack at return lacks its for loops' entries: " + stack);
+        }
 
         if (returnSetsVisible(retVal)) {
           insert(intrinsic("setVisible"));
@@ -967,7 +973,7 @@ public final class BC2FirCFGCompiler {
       case GetterCall(var _) -> {
         // GNU-R has to wrap this call arg in an evaluated promise depending on the call type,
         // but presumably this is something we abstract.
-        replaceFirstCallArg(stack.get(stack.size() - 2));
+        replaceFirstCallArg(peek(1));
         compileCall();
       }
       case SpecialSwap() -> {
@@ -1892,11 +1898,16 @@ public final class BC2FirCFGCompiler {
   /// The bytecode is stack-based and IR is SSA-form, see [#push(Argument)] for more
   /// explanation.
   private Argument top() {
-    if (stack.isEmpty() && isDead) {
+    return peek(0);
+  }
+
+  /// The node `depth` below the top of the "virtual stack", without popping.
+  private Argument peek(int depth) {
+    if (stack.size() <= depth && isDead) {
       return new Constant(SEXPs.NULL);
     }
-    require(!stack.isEmpty(), () -> "no node on stack");
-    return stack.getLast();
+    require(stack.size() > depth, () -> "no node on stack at depth " + depth);
+    return stack.get(stack.size() - 1 - depth);
   }
 
   /// Add data that will be referenced by later for loop instructions (via [#topLoop()] and
