@@ -1152,7 +1152,7 @@ public final class InternalInterpreter implements Interpreter {
     var version = cfg.scope();
     var parameter =
         cfg == version.body() || cfg == version.fallback()
-            ? frame.function().entryParameter(version, cfg, variable, statement.arg(0))
+            ? frame.function().entryParameter(version, statement)
             : null;
     var marks = missingMarks.computeIfAbsent(frame.environment(), _ -> new HashMap<>());
     if (parameter != null

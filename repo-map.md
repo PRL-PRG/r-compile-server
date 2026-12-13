@@ -694,6 +694,7 @@ Paths are from the repository root. Keep this file current when you add, move, o
 - `.../examples/R/length_s4_object.R` — The unboxed `length` of an S4 object calls its `length` method.
 - `.../examples/R/length_s4_s3_method.R` — The unboxed `length` of an S4 object without an S4 method deopts, since an S3 method can be in the caller's environment.
 - `.../examples/R/s4_dispatch_missing_arg.R` — S4 dispatch on an unsupplied parameter of a compiled generic, with and without a default: the parameter store keeps GNU-R's `MISSING` mark.
+- `.../examples/R/missing_default_specialized.R` — A version typed `miss` for a parameter with a default binds the default with GNU-R's `MISSING` mark; later stores of the parameter don't.
 - `.../examples/R/dots_empty_binding.R` — A call without arguments binds `...` to the missing argument, as GNU-R does, also in compiled code: `missing(...)`, `get("...")`, `nargs`, `..1`.
 - `.../examples/R/unused_length_runs_method.R` — An unused `length(o)` stays (`@signals`), since GNU-R dispatches it to a `length` method that prints.
 - `.../examples/R/missing_argument_error_names_it.R` — The error for a missing argument names it (`checkMissing`), also in a compiled version.
