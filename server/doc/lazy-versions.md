@@ -441,6 +441,8 @@ of calls.
   general copy keeps a regular `mkenv`. `testCompileFirClosureSharedByClients` sends the same
   request for two clients at the same time, and checks the shared id, one C compile, and a session
   for each client. `testCompileFirClosureTwice` checks the counter suffix.
+  `testCompileFirClosureIndependentOfEarlierCompiles` sends a benchmark closure (GNU-R bytecode),
+  then three others, then the first again for another client, which must hit the object cache.
 - `ManualFirServer` (test sources) serves one example for running `eval.R` by hand.
 - `VersionBenchmark` (a benchmark, not a test) runs a `#? benchmark:` example's call on the lazy
   module through `EvalQuery`'s path, with the client's default threshold (10). It runs the

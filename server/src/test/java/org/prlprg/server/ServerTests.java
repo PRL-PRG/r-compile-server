@@ -13,6 +13,8 @@ import io.grpc.StatusRuntimeException;
 import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.inprocess.InProcessServerBuilder;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -49,6 +51,7 @@ import org.prlprg.parseprint.Printer;
 import org.prlprg.rds.RDSWriter;
 import org.prlprg.session.gnur.GNUR;
 import org.prlprg.sexp.CloSXP;
+import org.prlprg.sexp.RawSXP;
 import org.prlprg.sexp.SEXP;
 import org.prlprg.sexp.SEXPs;
 import org.prlprg.sexp.TaggedElem;
@@ -531,6 +534,57 @@ public class ServerTests {
                         .setStub(0)
                         .build()));
     assertEquals(Status.Code.NOT_FOUND, unknown.getStatus().getCode());
+  }
+
+  /// A request's result doesn't depend on what the server compiled before: a closure that other
+  /// clients' closures were compiled between gets the same module id and object file.
+  @Test
+  void testCompileFirClosureIndependentOfEarlierCompiles() throws Exception {
+    assert blockingStub != null;
+    var d = benchmarkRequest("bench_shootout_spectralnorm.R", "spectralnorm");
+    var first = blockingStub.compileFirClosure(d.toBuilder().setClient("x").build());
+    var loads = service.objectCacheStats().loadCount();
+
+    for (var other :
+        List.of(
+            benchmarkRequest("bench_awf_mandelbrot.R", "mandelbrot"),
+            benchmarkRequest("bench_scalar_fib_rec.R", "run"),
+            benchmarkRequest("bench_shootout_nbody.R", "execute"))) {
+      blockingStub.compileFirClosure(other.toBuilder().setClient(other.getName()).build());
+    }
+    assertTrue(service.objectCacheStats().loadCount() > loads);
+
+    loads = service.objectCacheStats().loadCount();
+    var again = blockingStub.compileFirClosure(d.toBuilder().setClient("y").build());
+    assertEquals(first.getModule(), again.getModule());
+    assertEquals(loads, service.objectCacheStats().loadCount(), "the object file of `x`'s request");
+  }
+
+  /// The request a client's JIT sends for the function `name` of a benchmark example: GNU-R's
+  /// bytecode, serialized by R like the client does, in the global environment, without a
+  /// recording.
+  private static Messages.FirClosureRequest benchmarkRequest(String example, String name)
+      throws IOException {
+    var source = Files.readString(Path.of("src/test/resources/org/prlprg/examples/R/" + example));
+    var definitions = source.substring(0, source.indexOf("#? benchmark:"));
+    var closure =
+        (RawSXP)
+            GNUR.instance()
+                .eval(
+                    """
+                    local({
+                      %s
+                      f <- compiler::cmpfun(%s)
+                      environment(f) <- globalenv()
+                      serialize(f, NULL, xdr = TRUE, version = 2)
+                    })"""
+                        .formatted(definitions, name));
+    return Messages.FirClosureRequest.newBuilder()
+        .setClosure(ByteString.copyFrom(closure.data()))
+        .setName(name)
+        .setThreshold(10)
+        .setCcOpt(3)
+        .build();
   }
 
   /// A client that sends the same closure again gets a new module: it already has the first.
