@@ -163,6 +163,33 @@ The names stay valid even as the versions' signatures (which the names are made 
 every name is prefixed by the session's id so that a client's JIT, which remembers where it found
 a name, can load more than one module.
 
+#### Several clients
+
+The server serves several clients at the same time. gRPC runs the requests on a thread pool. Each
+client process sends a random id (`client` in `FirClosureRequest` and `FirVersionRequest`). An
+empty id is the anonymous client.
+
+- `FirModules` keys each session by the client and the module id. A session records what one
+  client has, so two clients never share a session. A module that is registered for the anonymous
+  client (as the test JVM does with `FirModules#freshId`, ids `m<n>`) is visible to every client.
+- The module id of `CompileFirClosure` is a hash of the request fields (`h` and 16 hex digits,
+  `CompileService#moduleIdBase`). If the client already has that id, `FirModules#claimId` appends
+  a counter (`_1`, `_2`, ...). Thus an id is unique for each client, and two clients that send the
+  same closure get the same id.
+- `CompileService#compileObject` keeps the object files in a cache (Guava, at most 256 MiB, least
+  recently used first out). The key is the SHA-256 of the C text, with the C optimization level,
+  the runtime variant and the stats flag. Concurrent misses for one key wait for one compile. The
+  same id and a deterministic compiler give the same C text, so the second client gets the object
+  file from the cache. A `CompileFirVersion` patch hits only if the client requested the same
+  stubs in the same order.
+- The Java front end (BC→FIŘ, optimizations, FIŘ→C) runs again for each client, so each client
+  gets its own correct session. Only byte-identical C text shares an object file, so a difference
+  in the C causes a miss, not a wrong result. For warm benchmark closures at `-O3`, the front end
+  takes 10 to 130 ms, and the C compiler takes 80 to 210 ms.
+- All clients share one `GNURSession`. The first `Init` creates it. A later `Init` with a
+  different R version only logs a warning: the server has one R installation, and the version is
+  only a label.
+
 The server keeps the sessions of the modules its clients run in
 [`FirModules`](../src/main/java/org/prlprg/server/FirModules.java), and serves the
 `CompileFirVersion` RPC (`proto/routes.proto`): find the session, evaluate the stub's version
@@ -315,10 +342,11 @@ The server (`CompileService#compileFirClosure`) does these steps:
    recorded parameter types (the most frequent type of each parameter, the second most frequent,
    ...). Those versions stay lazy. The from-R dispatch guards them, so the argument types reach
    the code only through these versions.
-6. It registers a `Fir2CSession` for the module in `FirModules`, and compiles the closure's
-   function with `Fir2CCompiler#compile`. The copy is compiled. The specialized versions become
+6. It registers a `Fir2CSession` for the module in `FirModules`, with an id from the request (see
+   [Several clients](#several-clients)), and compiles the closure's function with
+   `Fir2CCompiler#compile`. The copy is compiled. The specialized versions become
    stubs, which the client asks for with `CompileFirVersion`, as above.
-7. It compiles the C to an object file, and answers (`FirClosureResponse`) with the module's id,
+7. It compiles the C to an object file (or takes it from the cache), and answers (`FirClosureResponse`) with the module's id,
    the object file, the constant pool, and the C names of the function's initializer and from-R
    function.
 
@@ -358,7 +386,11 @@ of calls.
   passes a variable passes a promise, so it calls the general copy. Also, the recording types a
   parameter only through a plain `GETVAR`. A parameter that the closure reads only as an index
   (`x[k]`) gets no specialized version.
-- The server never removes a module from `FirModules`.
+- The server never removes a module from `FirModules`. It also keeps every id that it gave to
+  each client (`FirModules#claimId`).
+- A process that R forks (for example with `parallel::mclapply`) keeps the client id of its
+  parent. Two such processes share their sessions, so one of them can get an answer for what only
+  the other has.
 - `rsh_compile` and the `Compile` RPC (the bytecode-to-C path) still exist, but the JIT doesn't
   use them.
 
@@ -384,7 +416,8 @@ of calls.
 - `JitTieringTest` runs the tiers end to end. An R process with `rsh` enables the JIT with
   threshold 3 and 5, connects to `FirTestServer` in deterministic mode, and calls a closure. The
   test checks the tier after each group of calls, that the closure runs native code, and that the
-  server has one module for the closure. Its `reflection` method checks that a closure that
+  server has one module for the closure, for a named client. Its `sharedByProcesses` method checks
+  that two R processes that run the same script get the same module id. Its `reflection` method checks that a closure that
   reflects on its environment (`get`) returns plain R's values in the optimized tier. It doesn't use `GNUR#rshInstance`, because enabling
   GNU-R's JIT would change what the eval tests run.
 - `StubThresholdTest` runs one example with the stub threshold 2, and checks that the run leaves
@@ -395,7 +428,9 @@ of calls.
 - `ServerTests#testCompileFirClosure` sends `CompileFirClosure` a recording, and checks the
   versions that the optimizations create from it: a stub for the recorded parameter type, and no
   `assume` in an evaluated version, also after `CompileFirVersion` evaluates the stub. The
-  general copy keeps a regular `mkenv`.
+  general copy keeps a regular `mkenv`. `testCompileFirClosureSharedByClients` sends the same
+  request for two clients at the same time, and checks the shared id, one C compile, and a session
+  for each client. `testCompileFirClosureTwice` checks the counter suffix.
 - `ManualFirServer` (test sources) serves one example for running `eval.R` by hand.
 - `VersionBenchmark` (a benchmark, not a test) runs a `#? benchmark:` example's call on the lazy
   module through `EvalQuery`'s path, with the client's default threshold (10). It runs the
