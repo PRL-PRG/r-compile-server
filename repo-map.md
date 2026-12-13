@@ -684,6 +684,7 @@ Paths are from the repository root. Keep this file current when you add, move, o
 - `.../examples/R/closure_from_frame_nested_in_elided_frame.R` — A closure from a real frame that an elided frame contains: its lookups reach the elided frame's parent, not the elided environment's current parent.
 - `.../examples/R/dyn_special_callee_value.R` — Dynamic calls of the special `{` through a promise parameter `fn`: `MergeAssumeLoadVar` must not merge the `ldf fn`.
 - `.../examples/R/dyn_special_enclosing_promise.R` — Dynamic calls of specials through a promise parameter of an enclosing function: `MergeAssumeLoadVar` must not merge the inner closure's `ldf` of it.
+- `.../examples/R/on_exit_static_call.R` — `on.exit(options(op))` that the optimizer calls statically, so the test interpreter needs its mock on the `BUILTINS` copy of `on.exit` too; the result shows the restored option.
 - `.../examples/R/closure_guard_accepts_bytecode_closure.R` — A closure guard passes on a closure that a bytecode baseline creates (identical formals and bytecode).
 - `.../examples/R/ldf_guard_accepts_closure_of_other_factory.R` — An `ldf x ?- f` guard passes on closures of one inner function that two factories make over different frames.
 - `.../examples/R/elided_callee_env_collected.R` — After the outermost elided frame returns, the elided environment doesn't keep its parent alive: `gc()` runs the parent's finalizer.

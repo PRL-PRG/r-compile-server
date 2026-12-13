@@ -6,12 +6,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.stream.Stream;
 import org.prlprg.examples.SexpResult;
 import org.prlprg.examples.SexpResult.Error;
 import org.prlprg.examples.SexpResult.Ok;
 import org.prlprg.fir.GlobalModules;
 import org.prlprg.fir.feedback.MockModuleFeedback;
 import org.prlprg.fir.interpret.InterpretException;
+import org.prlprg.fir.interpret.internal.ExternalVersion;
 import org.prlprg.fir.interpret.internal.InternalInterpretUnsupportedException;
 import org.prlprg.fir.interpret.internal.InternalInterpreter;
 import org.prlprg.fir.ir.module.Module;
@@ -64,13 +66,10 @@ final class TestInterpreter {
     return interpreter.feedback();
   }
 
-  /// `on.exit` of one call that GNU-R can run (e.g. `on.exit(options(old))`).
+  /// `on.exit` of one call that GNU-R can run (e.g. `on.exit(options(old))`), in both copies: a
+  /// dynamic call runs [GlobalModules#BASE]'s, a static call [GlobalModules#BUILTINS]'.
   private void registerOnExit() {
-    var function =
-        Objects.requireNonNull(GlobalModules.BASE.localFunction(Variable.named("on.exit")));
-    interpreter.registerExternal(
-        function,
-        function.baseline().signature(),
+    ExternalVersion onExit =
         (_, _, args, _) -> {
           if (!(args.getFirst().box() instanceof LangSXP code)
               || args.stream().skip(1).anyMatch(a -> a.box() != SEXPs.MISSING_ARG)) {
@@ -78,7 +77,10 @@ final class TestInterpreter {
           }
           interpreter.onExit(fallback.later(interpreter, code, interpreter.currentEnvironment()));
           return Value.NULL;
-        });
+        };
+    Stream.of(GlobalModules.BASE, GlobalModules.BUILTINS)
+        .map(module -> Objects.requireNonNull(module.localFunction(Variable.named("on.exit"))))
+        .forEach(f -> interpreter.registerExternal(f, f.baseline().signature(), onExit));
   }
 
   /// `utils::capture.output` of unnamed arguments: the lines that forcing them prints. Unlike
