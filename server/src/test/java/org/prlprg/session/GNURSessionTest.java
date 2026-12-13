@@ -71,6 +71,7 @@ public class GNURSessionTest {
     var pkgDir = tempDir.resolve("broken");
     Files.createDirectories(pkgDir.resolve("R"));
     Files.writeString(pkgDir.resolve("DESCRIPTION"), "Package: broken\nVersion: 1.0\n");
+    Files.writeString(pkgDir.resolve("R/broken"), "");
     Files.writeString(pkgDir.resolve("R/broken.rdx"), "not a package database");
     var session = new GNURSession(RVersion.LATEST_AWARE, RDir, tempDir);
 
@@ -87,6 +88,22 @@ public class GNURSessionTest {
             """
                 .formatted(pkgDir.resolve("R/broken")));
     Assertions.assertTrue(session.getNamespace("broken", "1.0").getLocal("f").isPresent());
+  }
+
+  /// A package without an `R/<name>` file has no R code and an empty namespace; one with the file
+  /// and without its package database is a broken install, and fails to load.
+  @Test
+  public void testPackageWithoutCodeFile() throws IOException {
+    for (var name : new String[] {"nocode", "nordx"}) {
+      Files.createDirectories(tempDir.resolve(name).resolve("R"));
+      Files.writeString(
+          tempDir.resolve(name).resolve("DESCRIPTION"), "Package: " + name + "\nVersion: 1.0\n");
+    }
+    Files.writeString(tempDir.resolve("nordx/R/nordx"), "");
+    var session = new GNURSession(RVersion.LATEST_AWARE, RDir, tempDir);
+
+    Assertions.assertTrue(session.getNamespace("nocode", "1.0").bindings().isEmpty());
+    Assertions.assertThrows(RuntimeException.class, () -> session.getNamespace("nordx", "1.0"));
   }
 
   @Test

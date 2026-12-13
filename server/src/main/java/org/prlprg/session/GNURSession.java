@@ -152,9 +152,10 @@ public class GNURSession implements RSession {
     var created = !namespaces.containsKey(name + version);
     prepareNamespace(name, version);
 
-    // A package without R code (such as `datasets`) has no package database, so its namespace has
-    // no bindings.
-    if (!pkgDir.resolve("R").resolve(name + ".rdx").toFile().isFile()) {
+    // A package without R code (such as `datasets`) has no `R/<name>` file, so its namespace has
+    // no bindings. This is GNU-R's test (`loadNamespace`): a package with the file and without its
+    // package database is a broken install, and fails below.
+    if (!pkgDir.resolve("R").resolve(name).toFile().isFile()) {
       return;
     }
 
