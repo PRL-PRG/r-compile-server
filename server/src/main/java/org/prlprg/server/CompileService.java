@@ -76,11 +76,12 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
           .recordStats()
           .build();
 
-  private static final long OBJECT_CACHE_BYTES = 256L << 20;
+  private static final long OBJECT_CACHE_BYTES = 64L << 20;
 
-  /// What an object file is compiled from: the hash of the C, and the compiler options.
+  /// What an object file is compiled from: the hash of the C, the state of the headers it can
+  /// include ([RshCompiler#headersStamp()]), and the compiler options.
   private record ObjectKey(
-      HashCode code, int ccOpt, RuntimeVariant variant, boolean versionStats) {}
+      HashCode code, HashCode headers, int ccOpt, RuntimeVariant variant, boolean versionStats) {}
 
   CompileService() {
     this(new FirModules());
@@ -354,6 +355,7 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     var key =
         new ObjectKey(
             Hashing.sha256().hashString(text, StandardCharsets.UTF_8),
+            RshCompiler.headersStamp(),
             ccOpt,
             variant,
             versionStats);

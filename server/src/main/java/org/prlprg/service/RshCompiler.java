@@ -1,7 +1,12 @@
 package org.prlprg.service;
 
+import com.google.common.hash.HashCode;
+import com.google.common.hash.Hashing;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 import org.jetbrains.annotations.Unmodifiable;
@@ -115,6 +120,28 @@ public class RshCompiler {
     flags.add("-O" + optimizationLevel);
 
     return new RshCompiler(flags);
+  }
+
+  /// A hash of the path, size and modification time of every header that compiled code can include
+  /// (`rsh`'s and R's). It changes when a header does, e.g. when `rsh` is changed and reinstalled.
+  public static HashCode headersStamp() throws IOException {
+    var hasher = Hashing.sha256().newHasher();
+    for (var directory : List.of(RSH_DIRECTORY.resolve("src"), R_INCLUDE_PATH)) {
+      try (var paths = java.nio.file.Files.walk(directory)) {
+        for (var path :
+            paths
+                .filter(p -> p.toString().endsWith(".h") || p.toString().endsWith(".hpp"))
+                .sorted()
+                .toList()) {
+          var attributes = java.nio.file.Files.readAttributes(path, BasicFileAttributes.class);
+          hasher
+              .putString(path.toString(), StandardCharsets.UTF_8)
+              .putLong(attributes.size())
+              .putLong(attributes.lastModifiedTime().toMillis());
+        }
+      }
+    }
+    return hasher.hash();
   }
 
   public @Unmodifiable List<String> flags() {

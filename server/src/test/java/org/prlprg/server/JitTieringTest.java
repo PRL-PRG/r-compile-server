@@ -248,19 +248,23 @@ class JitTieringTest {
   }
 
   /// Two R processes that run the same script send the same closure, so their modules have the same
-  /// id (and the server compiles their C once).
+  /// id, and the server compiles their C once: the second process compiles nothing.
   @Test
   void sharedByProcesses() throws Exception {
     var server = FirTestServer.instance();
     var modules = server.firModules();
     var before = Set.copyOf(modules.keys());
     runR(SCRIPT.formatted(3, server.port()));
+    var afterFirst = server.objectCacheStats();
     runR(SCRIPT.formatted(3, server.port()));
+    var second = server.objectCacheStats().minus(afterFirst);
     var made = newModules(modules, before);
     try {
       assertEquals(2, made.size(), made::toString);
       assertNotEquals(made.getFirst().client(), made.getLast().client());
       assertEquals(made.getFirst().id(), made.getLast().id());
+      assertTrue(second.requestCount() > 0, second::toString);
+      assertEquals(0, second.loadCount(), second::toString);
     } finally {
       made.forEach(k -> modules.remove(k.client(), k.id()));
     }

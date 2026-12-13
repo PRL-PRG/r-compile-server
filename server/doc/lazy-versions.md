@@ -176,9 +176,11 @@ empty id is the anonymous client.
   `CompileService#moduleIdBase`). If the client already has that id, `FirModules#claimId` appends
   a counter (`_1`, `_2`, ...). Thus an id is unique for each client, and two clients that send the
   same closure get the same id.
-- `CompileService#compileObject` keeps the object files in a cache (Guava, at most 256 MiB, least
+- `CompileService#compileObject` keeps the object files in a cache (Guava, at most 64 MiB, least
   recently used first out). The key is the SHA-256 of the C text, with the C optimization level,
-  the runtime variant and the stats flag. Concurrent misses for one key wait for one compile. The
+  the runtime variant and the stats flag. The key also has a hash of the path, size and
+  modification time of each header of `rsh` and R (`RshCompiler#headersStamp`), so a changed
+  header causes a miss. Concurrent misses for one key wait for one compile. The
   same id and a deterministic compiler give the same C text, so the second client gets the object
   file from the cache. A `CompileFirVersion` patch hits only if the client requested the same
   stubs in the same order. The bytecode-to-C `Compile` RPC uses the cache too, except with

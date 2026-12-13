@@ -1,5 +1,6 @@
 package org.prlprg.server;
 
+import com.google.common.cache.CacheStats;
 import io.grpc.Server;
 import io.grpc.ServerBuilder;
 import io.grpc.health.v1.HealthCheckResponse;
@@ -47,6 +48,11 @@ public class CompileServer {
   /// The FIŘ modules whose stubs' requests this serves.
   public FirModules firModules() {
     return service.firModules();
+  }
+
+  /// The statistics of the object file cache.
+  public CacheStats objectCacheStats() {
+    return service.objectCacheStats();
   }
 
   public void start() throws Exception {
