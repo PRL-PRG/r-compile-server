@@ -769,4 +769,22 @@ public class ServerTests {
         .setCcOpt(3)
         .build();
   }
+
+  /// [#benchmarkRequest]'s closure has no bytecode, so the server compiles it with [BCCompiler],
+  /// whose code after a `break` or `return` is the same as GNU-R's.
+  @Test
+  void testCompileFirClosureJavaBytecodeAfterBreakAndReturn() throws Exception {
+    assert blockingStub != null;
+    for (var other :
+        List.of(
+            benchmarkRequest("bench_awf_mandelbrot.R", "mandelbrot"),
+            benchmarkRequest("bench_scalar_fib_rec.R", "run"),
+            benchmarkRequest("bench_shootout_nbody.R", "execute"))) {
+      blockingStub.compileFirClosure(other);
+    }
+    var response =
+        blockingStub.compileFirClosure(
+            benchmarkRequest("bench_shootout_fannkuchredux.R", "fannkuch"));
+    assertFalse(response.getModule().isEmpty());
+  }
 }
