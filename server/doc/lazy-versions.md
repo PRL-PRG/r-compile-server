@@ -172,11 +172,11 @@ empty id is the anonymous client.
 - `FirModules` keys each session by the client and the module id. A session records what one
   client has, so two clients never share a session. A module that is registered for the anonymous
   client (as the test JVM does with `FirModules#freshId`, ids `m<n>`) is visible to every client.
-- The module id of `CompileFirClosure` is a hash of the request fields (`h` and 16 hex digits,
-  `CompileService#moduleIdBase`). If the client already has that id, `FirModules#claimId` appends
-  a counter (`_1`, `_2`, ...). Thus an id is unique for each client, and two clients that send the
-  same closure get the same id. If the compile fails, `FirModules#release` frees the id, so a
-  retry gets it again.
+- The module id of `CompileFirClosure` is a hash of the request fields (all but `client`) and a
+  random salt of the server run (`h` and 16 hex digits, `CompileService#moduleIdBase`). If the
+  client already has that id, `FirModules#claimId` appends a counter (`_1`, `_2`, ...). Thus an id
+  is unique for each client, and two clients that send the same closure to one server run get the
+  same id. If the compile fails, `FirModules#release` frees the id, so a retry gets it again.
 - `CompileService#compileObject` keeps the object files in a cache (Guava, at most 64 MiB, least
   recently used first out). The key is the SHA-256 of the C text, with the C optimization level,
   the runtime variant and the stats flag. The key also has a hash of the path, size and
@@ -413,8 +413,9 @@ of calls.
   stubs runs the front end for each client. `JitTieringTest#sharedByProcesses` checks the
   response with a module without stubs (no recording, as on macOS), and the object file with a
   module with stubs (a recording).
-- An id is unique for a client only while the server runs. A client that keeps running while the
-  server restarts can get an id again that names a module it already loaded.
+- An id is unique for a client only with high probability across server restarts: the salt of
+  the new run makes a repeat of an id that the client already loaded improbable (one in 2^64 per
+  pair of ids), not impossible.
 - A process that R forks (for example with `parallel::mclapply`) keeps the client id of its
   parent. Two such processes share their sessions, so one of them can get an answer for what only
   the other has.

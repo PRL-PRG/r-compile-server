@@ -713,8 +713,16 @@ public class ServerTests {
     var error =
         assertThrows(StatusRuntimeException.class, () -> blockingStub.compileFirClosure(request));
     assertEquals(Status.Code.INTERNAL, error.getStatus().getCode());
-    var base = CompileService.moduleIdBase(CompileService.requestDigest(request));
+    var base = service.moduleIdBase(CompileService.requestDigest(request));
     assertEquals(base, firModules.claimId("a", base));
+  }
+
+  /// Each server run salts the module ids, so a client that runs across a restart doesn't get an id
+  /// it already loaded.
+  @Test
+  void testModuleIdsDifferAcrossServerRuns() throws Exception {
+    var digest = CompileService.requestDigest(addOneRequest());
+    assertNotEquals(new CompileService().moduleIdBase(digest), service.moduleIdBase(digest));
   }
 
   private Messages.FirClosureResponse compileFirClosure(
