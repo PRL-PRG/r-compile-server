@@ -29,7 +29,8 @@ public final class FirModules {
   private final Map<Key, Entry> entries = new ConcurrentHashMap<>();
 
   /// The ids that were given to modules, registered or not (yet), which [#claimId] never gives
-  /// again. [#remove] keeps them, since the client may still have the module's code.
+  /// again unless [#release]d. [#remove] keeps them, since the client may still have the module's
+  /// code.
   private final Set<Key> claimed = ConcurrentHashMap.newKeySet();
 
   private final AtomicInteger nextId = new AtomicInteger(1);
@@ -51,6 +52,11 @@ public final class FirModules {
         return id;
       }
     }
+  }
+
+  /// Make `id` claimable again for `client`, which got no code for it (its compile failed).
+  public void release(String client, String id) {
+    claimed.remove(new Key(client, id));
   }
 
   /// Register `session`'s module for `client` under its id, replacing whatever was registered

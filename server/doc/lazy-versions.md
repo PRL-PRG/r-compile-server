@@ -175,7 +175,8 @@ empty id is the anonymous client.
 - The module id of `CompileFirClosure` is a hash of the request fields (`h` and 16 hex digits,
   `CompileService#moduleIdBase`). If the client already has that id, `FirModules#claimId` appends
   a counter (`_1`, `_2`, ...). Thus an id is unique for each client, and two clients that send the
-  same closure get the same id.
+  same closure get the same id. If the compile fails, `FirModules#release` frees the id, so a
+  retry gets it again.
 - `CompileService#compileObject` keeps the object files in a cache (Guava, at most 64 MiB, least
   recently used first out). The key is the SHA-256 of the C text, with the C optimization level,
   the runtime variant and the stats flag. The key also has a hash of the path, size and
@@ -404,7 +405,7 @@ of calls.
   parameter only through a plain `GETVAR`. A parameter that the closure reads only as an index
   (`x[k]`) gets no specialized version.
 - The server never removes a module from `FirModules`. It also keeps every id that it gave to
-  each client (`FirModules#claimId`).
+  each client (`FirModules#claimId`), except the ids of failed compiles.
 - Two clients share an object file or a response only if they send byte-identical requests. The
   request has the serialized closure with its environment: a closure in the global environment
   shares, but a closure over a local environment shares only if the environment's data is equal.

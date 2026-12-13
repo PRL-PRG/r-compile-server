@@ -700,6 +700,23 @@ public class ServerTests {
     assertEquals(frontEnds + 1, service.frontEnds());
   }
 
+  /// A failed compile releases the id it claimed, so a retry gets the same id.
+  @Test
+  void testCompileFirClosureFailureReleasesId() throws Exception {
+    assert blockingStub != null;
+    var request =
+        Messages.FirClosureRequest.newBuilder()
+            .setClosure(RDSWriter.writeByteString(SEXPs.integer(1)))
+            .setName("notAClosure")
+            .setClient("a")
+            .build();
+    var error =
+        assertThrows(StatusRuntimeException.class, () -> blockingStub.compileFirClosure(request));
+    assertEquals(Status.Code.INTERNAL, error.getStatus().getCode());
+    var base = CompileService.moduleIdBase(CompileService.requestDigest(request));
+    assertEquals(base, firModules.claimId("a", base));
+  }
+
   private Messages.FirClosureResponse compileFirClosure(
       Messages.FirClosureRequest request, String client) {
     assert blockingStub != null;

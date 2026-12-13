@@ -453,7 +453,7 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
 
   /// The id of the module for the request with `digest`, before [FirModules#claimId] makes it
   /// unique for the client.
-  private static String moduleIdBase(HashCode digest) {
+  static String moduleIdBase(HashCode digest) {
     // Not `m`, which starts the ids of `FirModules#freshId`.
     return "h" + digest.toString().substring(0, 16);
   }
@@ -464,28 +464,34 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     var digest = requestDigest(request);
     var base = moduleIdBase(digest);
     var id = firModules.claimId(request.getClient(), base);
-    // A suffixed id gives other C names, so only the base id's response is shared.
-    if (!id.equals(base)) {
+    try {
+      // A suffixed id gives other C names, so only the base id's response is shared.
+      if (!id.equals(base)) {
+        return compileFirClosure(request, id).response();
+      }
+      var own = new AtomicReference<Messages.FirClosureResponse>();
+      var cached =
+          get(
+              closures,
+              new ClosureKey(digest, RshCompiler.headersStamp()),
+              () -> {
+                var compiled = compileFirClosure(request, id);
+                own.set(compiled.response());
+                return compiled.hasStubs() ? Optional.empty() : Optional.of(compiled.response());
+              });
+      if (own.get() != null) {
+        return own.get();
+      }
+      if (cached.isPresent()) {
+        logger.info("Found closure " + request.getName() + " in the closure cache");
+        return cached.get();
+      }
       return compileFirClosure(request, id).response();
+    } catch (Throwable e) {
+      // The client got nothing, so a retry gets the same id.
+      firModules.release(request.getClient(), id);
+      throw e;
     }
-    var own = new AtomicReference<Messages.FirClosureResponse>();
-    var cached =
-        get(
-            closures,
-            new ClosureKey(digest, RshCompiler.headersStamp()),
-            () -> {
-              var compiled = compileFirClosure(request, id);
-              own.set(compiled.response());
-              return compiled.hasStubs() ? Optional.empty() : Optional.of(compiled.response());
-            });
-    if (own.get() != null) {
-      return own.get();
-    }
-    if (cached.isPresent()) {
-      logger.info("Found closure " + request.getName() + " in the closure cache");
-      return cached.get();
-    }
-    return compileFirClosure(request, id).response();
   }
 
   /// A response of `CompileFirClosure`, and whether its module has stubs.
