@@ -503,7 +503,8 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
   /// A response of `CompileFirClosure`, and whether its module has stubs.
   private record CompiledClosure(Messages.FirClosureResponse response, boolean hasStubs) {}
 
-  /// Run the front end and the C compiler for `request`, and register the module as `id`.
+  /// Run the front end and the C compiler for `request`, and register the module as `id` if it has
+  /// stubs. A module without stubs needs no session: no stub can ask for a version of it.
   private CompiledClosure compileFirClosure(Messages.FirClosureRequest request, String id)
       throws Exception {
     frontEnds.incrementAndGet();
@@ -560,8 +561,10 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
             .setInit(Fir2CCompiler.functionInitCName(fir2cSession, function))
             .setFromR(Fir2CCompiler.functionFromRCName(fir2cSession, function))
             .build();
-    firModules.register(request.getClient(), fir2cSession, request.getCcOpt(), false);
     var stubs = fir2cSession.stubs().size();
+    if (stubs > 0) {
+      firModules.register(request.getClient(), fir2cSession, request.getCcOpt(), false);
+    }
     logger.info("Compiled closure " + name + " into module " + id + " with " + stubs + " stubs");
     return new CompiledClosure(response, stubs > 0);
   }

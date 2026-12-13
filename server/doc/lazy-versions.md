@@ -195,8 +195,9 @@ empty id is the anonymous client.
   such modules in a second cache (at most 64 MiB). The key is the SHA-256 of the request fields
   (all but `client`) and the headers' state, not the module id, so two requests never share a
   response by a collision of ids. A client whose claimed id is the unsuffixed one gets the cached
-  response, and the server registers no session for it: a stub request for the module answers
-  `NOT_FOUND`, which no stub sends. A suffixed id has other C names, so it takes the normal path.
+  response. A suffixed id has other C names, so it takes the normal path. The server registers no
+  session for a module without stubs, on either path: a stub request for the module answers
+  `NOT_FOUND`, which no stub sends.
   Concurrent misses wait for one front end. For a module with stubs, the cache keeps an empty
   entry, and each client compiles its own session. A `ClearCache` without hashes empties the
   cache.
@@ -356,10 +357,11 @@ The server (`CompileService#compileFirClosure`) does these steps:
    recorded parameter types (the most frequent type of each parameter, the second most frequent,
    ...). Those versions stay lazy. The from-R dispatch guards them, so the argument types reach
    the code only through these versions.
-6. It registers a `Fir2CSession` for the module in `FirModules`, with an id from the request (see
+6. It makes a `Fir2CSession` for the module, with an id from the request (see
    [Several clients](#several-clients)), and compiles the closure's function with
    `Fir2CCompiler#compile`. The copy is compiled. The specialized versions become
-   stubs, which the client asks for with `CompileFirVersion`, as above.
+   stubs, which the client asks for with `CompileFirVersion`, as above. If the module has stubs,
+   it registers the session in `FirModules`.
 7. It compiles the C to an object file (or takes it from the cache), and answers (`FirClosureResponse`) with the module's id,
    the object file, the constant pool, and the C names of the function's initializer and from-R
    function.
@@ -444,7 +446,7 @@ of calls.
 - `JitTieringTest` runs the tiers end to end. An R process with `rsh` enables the JIT with
   threshold 3 and 5, connects to `FirTestServer` in deterministic mode, and calls a closure. The
   test checks the tier after each group of calls, that the closure runs native code, and that the
-  server has one module for the closure, for a named client. Its `sharedByProcesses` method checks
+  server compiles one module for the closure (registered for a named client if it has stubs). Its `sharedByProcesses` method checks
   that two R processes that run the same script share the work: the response cache for a module
   without stubs, else the module id and the object file. Its `reflection` method checks that a closure that
   reflects on its environment (`get`) returns plain R's values in the optimized tier. It doesn't use `GNUR#rshInstance`, because enabling
@@ -464,8 +466,8 @@ of calls.
   then three others, then (after it empties the response cache) the first again for another
   client, which must hit the object cache. `testCompileFirClosureCached`,
   `testCompileFirClosureWithStubsNotCached` and `testCompileFirClosureCachedTwice` check the
-  response cache: a hit runs no front end and registers no session, a module with stubs is never
-  served from it, and a client that already has the id compiles again.
+  response cache: a hit runs no front end, no client gets a session for the module, a module
+  with stubs is never served from it, and a client that already has the id compiles again.
   `testCompileFirClosureFailureReleasesId` and `testModuleIdsDifferAcrossServerRuns` check the
   release of an id and the salt.
 - `ManualFirServer` (test sources) serves one example for running `eval.R` by hand.

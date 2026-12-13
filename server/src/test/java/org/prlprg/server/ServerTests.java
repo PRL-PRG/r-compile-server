@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
@@ -646,8 +647,8 @@ public class ServerTests {
   }
 
   /// A module without stubs runs the front end once: concurrent and later clients get the same
-  /// response, and no session, since no stub can ask for a version. A `ClearCache` without hashes
-  /// empties the cache.
+  /// response. No client gets a session, since no stub can ask for a version. A `ClearCache`
+  /// without hashes empties the cache.
   @Test
   void testCompileFirClosureCached() throws Exception {
     assert blockingStub != null;
@@ -662,17 +663,13 @@ public class ServerTests {
                             blockingStub.compileFirClosure(
                                 request.toBuilder().setClient(client).build()))
                 .toList());
-    var module = responses.getFirst().getModule();
     assertEquals(responses.getFirst(), responses.getLast());
     assertEquals(frontEnds + 1, service.frontEnds());
-    var registered = List.copyOf(firModules.keys());
-    assertEquals(1, registered.size(), registered::toString);
-    var entry = Objects.requireNonNull(firModules.get(registered.getFirst().client(), module));
-    assertEquals(List.of(), entry.session().stubs(), "the module must have no stub");
+    // Only a module with stubs is registered.
+    assertEquals(Set.of(), firModules.keys(), "the module must have no stub");
 
     assertEquals(responses.getFirst(), compileFirClosure(request, "c"));
     assertEquals(frontEnds + 1, service.frontEnds());
-    assertNull(firModules.get("c", module));
 
     blockingStub.clearCache(Messages.ClearCacheRequest.getDefaultInstance());
     compileFirClosure(request, "d");

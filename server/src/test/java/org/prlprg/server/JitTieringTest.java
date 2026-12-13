@@ -198,6 +198,7 @@ class JitTieringTest {
     var server = FirTestServer.instance();
     var modules = server.firModules();
     var before = Set.copyOf(modules.keys());
+    var closures = server.closureCacheStats();
 
     var output = runR(SCRIPT.formatted(threshold, server.port()));
     var reports = reports(output);
@@ -227,15 +228,20 @@ class JitTieringTest {
       assertEquals(reports.get("original_string"), reports.get("f_string"), msg);
       assertEquals("\"optimized\"", reports.get("f_tier_end"), msg);
 
-      assertEquals(
-          1, made.size(), "The server must make one module, for `f`: " + made + ". " + msg);
-      var key = made.getFirst();
-      assertFalse(key.client().isEmpty(), "The client must name itself");
-      var entry = Objects.requireNonNull(modules.get(key.client(), key.id()));
-      synchronized (entry.session()) {
-        var names =
-            entry.session().module().localFunctions().stream().map(fn -> fn.name().name()).toList();
-        assertTrue(names.contains("f"), "No function named `f` in the module: " + names);
+      var compiles = server.closureCacheStats().minus(closures).loadCount();
+      assertEquals(1, compiles, "The server must compile one module, for `f`. " + msg);
+      // Only a module with stubs (with a recording) is registered.
+      assertTrue(made.size() <= 1, "The server registered more than `f`'s module: " + made);
+      for (var key : made) {
+        assertFalse(key.client().isEmpty(), "The client must name itself");
+        var entry = Objects.requireNonNull(modules.get(key.client(), key.id()));
+        synchronized (entry.session()) {
+          var names =
+              entry.session().module().localFunctions().stream()
+                  .map(fn -> fn.name().name())
+                  .toList();
+          assertTrue(names.contains("f"), "No function named `f` in the module: " + names);
+        }
       }
     } finally {
       made.forEach(k -> modules.remove(k.client(), k.id()));
@@ -256,19 +262,21 @@ class JitTieringTest {
     var server = FirTestServer.instance();
     var modules = server.firModules();
     var before = Set.copyOf(modules.keys());
+    var closures = server.closureCacheStats();
     runR(SCRIPT.formatted(4, server.port()));
     var first = newModules(modules, before);
+    var firstClosures = server.closureCacheStats().minus(closures);
     var objects = server.objectCacheStats();
-    var closures = server.closureCacheStats();
+    closures = server.closureCacheStats();
     runR(SCRIPT.formatted(4, server.port()));
     var secondObjects = server.objectCacheStats().minus(objects);
     var secondClosures = server.closureCacheStats().minus(closures);
     var made = newModules(modules, before);
     try {
-      assertEquals(1, first.size(), first::toString);
-      var key = first.getFirst();
-      if (Objects.requireNonNull(modules.get(key.client(), key.id())).session().stubs().isEmpty()) {
-        assertEquals(first, made);
+      assertEquals(1, firstClosures.loadCount(), firstClosures::toString);
+      // Only a module with stubs is registered.
+      if (first.isEmpty()) {
+        assertEquals(List.of(), made);
         assertEquals(1, secondClosures.hitCount(), secondClosures::toString);
         assertEquals(0, secondObjects.requestCount(), secondObjects::toString);
       } else {
