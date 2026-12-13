@@ -171,6 +171,51 @@ class JitTieringTest {
         "c_grow2");
   }
 
+  /// An optimized S4 generic binds an unsupplied parameter to a promise of its default, as GNU-R
+  /// does, also for a constant default: S4 dispatch gives that promise the method's default and the
+  /// method's frame (`R_execMethod`). The script is that of the probe that found it (a sourced
+  /// file); the same checks through [#assertChecked] passed without the fix, for a reason not
+  // found.
+  @Test
+  void s4MethodDefault() throws Exception {
+    var file = Files.createTempFile("jit-s4", ".R");
+    var server = new CompileServer(0);
+    server.start();
+    try {
+      Files.writeString(
+          file,
+          """
+          setGeneric("h2", function(a, b = 2) standardGeneric("h2"))
+          setMethod("h2", signature("numeric", "missing"), function(a, b = 3) b)
+          setGeneric("h3", function(a, b = 2) standardGeneric("h3"))
+          setMethod("h3", signature("numeric", "missing"), function(a, b = a + 10) b)
+          run <- function(n) c(h2(n), h3(n), rsh::rsh_jit_tier(h2), rsh::rsh_jit_tier(h3))
+          for (i in 1:40) run(i)
+          """);
+      var output =
+          runR(
+              """
+              invisible(compiler::enableJIT(3))
+              rsh::rsh_jit_enable(3L)
+              rsh::rsh_fir_connect("127.0.0.1", %dL, deterministic = TRUE)
+              sink(nullfile())
+              source("%s", local = globalenv())
+              v <- run(5)
+              sink()
+              rsh::rsh_fir_drain()
+              cat("@result=", paste(deparse(v), collapse = ""), "\n", sep = "")
+              """
+                  .formatted(server.port(), file));
+      assertEquals(
+          "c(\"3\", \"15\", \"optimized\", \"optimized\")",
+          reports(output).get("result"),
+          "R output:\n" + output);
+    } finally {
+      server.stop();
+      Files.deleteIfExists(file);
+    }
+  }
+
   /// Run `cases` after [#CONNECTED_PRELUDE], and assert that each `check` of `keys` gave the
   /// expected values in the optimized tier. Removes the modules that the server made.
   private static void assertChecked(String cases, String... keys) throws Exception {
