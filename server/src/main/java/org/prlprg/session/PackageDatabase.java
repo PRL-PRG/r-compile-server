@@ -28,144 +28,54 @@ public class PackageDatabase {
   private final HashMap<String, SEXP> objects = new HashMap<>();
   private final RSession session;
   private final EnvHook envHook = new EnvHook();
-  private final Set<String> seenTmpEnvs = new HashSet<>();
+  /// The environments of `tmpEnvs` by name. An environment is added before its content is read,
+  /// so a reference to it from its own content (a cycle) gets the same object.
+  private final HashMap<String, UserEnvSXP> envs = new HashMap<>();
 
   private class EnvHook implements RDSReader.Hook {
     @Override
     public SEXP hook(SEXP sexp) throws IOException {
-      if (sexp instanceof StrSXP s) {
-        var name = s.get(0);
-        var position = tmpEnvs.get(name);
-        if (position == null) {
-          return sexp;
-        }
-        // There is a cycle in the Env!
-        if (seenTmpEnvs.contains(name)) {
-          // create a placeholder environment, which we will replace later
-          // by the actual environment
-          return new NamespaceEnvSXP(
-              // add a binding which would be the parent SEXP?
-              name, "__placeholder__", session.baseNamespace(), new HashMap<>());
-        }
-
-        seenTmpEnvs.add(name);
-        // env::4, env::10, env::9 are not environments but VecSXP!
-        // We should convert them to environments.
-        // They are created when the function was defined using `local`
-        // But more generally, any non special env (i.e, not global, namespace, base etc)
-        // is serialized to a VecSXP in the rdb file.
-        var tmpEnv = readObject(name, tmpEnvs);
-        if (tmpEnv instanceof VecSXP v) {
-          var realEnv = vecToEnv(v);
-          realEnv = (UserEnvSXP) replacePlaceHolder(realEnv, realEnv, name);
-          return realEnv;
-        }
-
-        return tmpEnv;
+      if (!(sexp instanceof StrSXP s) || !tmpEnvs.containsKey(s.get(0))) {
+        return sexp;
       }
-
-      return sexp;
+      var name = s.get(0);
+      var env = envs.get(name);
+      if (env != null) {
+        return env;
+      }
+      env = new UserEnvSXP();
+      envs.put(name, env);
+      // An environment other than a special one (global, namespace, base...) is serialized as a
+      // list (see `makeLazyLoadDB`).
+      if (!(readObject(name, tmpEnvs) instanceof VecSXP v)) {
+        throw new IOException("Persistent environment " + name + " isn't serialized as a list");
+      }
+      fillEnv(env, v);
+      return env;
     }
   }
 
-  /**
-   * Find occurrences of all placeholder environments, that we added when reading back environments
-   * with cycles and put back the cycle. Placeholder envs are NamespaceEnv with "__placeholder__" as
-   * version and the original env::n as name. We have to do this 2-step dance here because we first
-   * need to build the environment before putting a reference to it inside itself!
-   *
-   * @param selfRefEnv the environment that we want to make refer to itself
-   * @param v the sexp on which we currently recurse
-   * @param name the name of the environment used in the placeholder
-   * @return the sexp with the placeholder replaced by the actual environment
-   */
-  private static SEXP replacePlaceHolder(UserEnvSXP selfRefEnv, SEXP v, String name) {
-    // FIXME: there could also be environments in attributes
-    return switch (v) {
-      case NamespaceEnvSXP n -> {
-        if (n.version().equals("__placeholder__") && n.name().equals(name)) {
-          yield selfRefEnv;
-        } else {
-          yield n;
-        }
-      }
-      case EnvSXP env -> {
-        for (var e : env.bindings()) {
-          var res = replacePlaceHolder(selfRefEnv, e.getValue(), name);
-          if (res != e.getValue()) {
-            env.set(e.getKey(), res);
-          }
-        }
-        yield env;
-      }
-      case VecSXP vec -> {
-        SEXP[] res = new SEXP[vec.size()];
-        boolean change = false;
-        for (int i = 0; i < vec.size(); i++) {
-          res[i] = replacePlaceHolder(selfRefEnv, vec.get(i), name);
-          if (res[i] != vec.get(i)) {
-            change = true;
-          }
-        }
-        if (change) {
-          yield SEXPs.vec(res, vec.attributes());
-        } else {
-          yield vec;
-        }
-      }
-      case CloSXP clo -> {
-        var res = replacePlaceHolder(selfRefEnv, clo.env(), name);
-        if (res != clo.env()) {
-          yield SEXPs.closure(clo.parameters(), clo.body(), (EnvSXP) res, clo.attributes());
-        } else {
-          yield clo;
-        }
-      }
-      default -> v;
-    };
-  }
-
-  /**
-   * Envs that are not special environments are serialized as VecSXP, with a specific shape. Here,
-   * we transform them back into EnvSXP
-   *
-   * <p>See makebasedb.R or makelazyload.R
-   *
-   * <p>- <a
-   * href="https://github.com/SurajGupta/r-source/blob/a28e609e72ed7c47f6ddfbb86c85279a0750f0b7/src/library/base/makebasedb.R#L69">makebasedb</a>
-   * - <a
-   * href="https://github.com/SurajGupta/r-source/blob/a28e609e72ed7c47f6ddfbb86c85279a0750f0b7/src/library/tools/R/makeLazyLoad.R">makelazyload</a>
-   *
-   * @param v
-   * @return
-   */
-  private static UserEnvSXP vecToEnv(VecSXP v) {
-    /*
-     env is a list with 2 elements with names:
-     - `bindings`: all the symbols in the environment (names + value)
-     - `enclos`: the parent environment
-    */
-    // Check if the names are correct
+  /// Set `env`'s parent and bindings to those of `v`, the list that an environment other than a
+  /// special one is serialized as, with the elements `bindings` and `enclos`.
+  ///
+  /// See `makeLazyLoadDB` in GNU-R's `src/library/tools/R/makeLazyLoad.R`.
+  private static void fillEnv(UserEnvSXP env, VecSXP v) {
     var names = (StrSXP) v.attributes().get("names");
     assert Objects.requireNonNull(names).get(0).equals("bindings");
     assert names.get(1).equals("enclos");
 
-    // Enclos
-    var enclos = (EnvSXP) v.get(1);
-
-    // Bindings
     var symbols = (VecSXP) v.get(0);
     names = (StrSXP) symbols.attributes().get("names");
     assert names != null;
-    var bindings = new HashMap<String, SEXP>();
+    var bindings = new LinkedHashMap<String, SEXP>();
     for (int i = 0; i < symbols.size(); i++) {
       var name = names.get(i);
       assert name != null;
-      var value = symbols.get(i);
-      bindings.put(name, value);
+      bindings.put(name, symbols.get(i));
     }
 
-    return new UserEnvSXP(enclos, bindings);
+    env.setParent((EnvSXP) v.get(1));
+    env.setBindings(bindings);
   }
 
   /**
