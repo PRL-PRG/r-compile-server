@@ -31,8 +31,8 @@ on:
       - ".github/actions/setup-gnur/**"
       - ".github/actions/setup-rsh/**"
       - ".github/actions/run-server-tests/**"
+  # Pull requests to any branch, so a stacked pull request is tested too.
   pull_request:
-    branches: ["main"]
     paths:
       - "server/**"
       - "client/rsh/**"
