@@ -182,6 +182,7 @@ import org.prlprg.sexp.RegSymSXP;
 import org.prlprg.sexp.SEXP;
 import org.prlprg.sexp.SEXPs;
 import org.prlprg.sexp.SymSXP;
+import org.prlprg.sexp.VecSXP;
 import org.prlprg.sexp.parseprint.SEXPPrintOptions;
 import org.prlprg.util.Lists;
 import org.prlprg.util.Reflection;
@@ -289,8 +290,11 @@ public final class BC2FirCFGCompiler {
       // and branch to store the promise.
       // It's also particularly useful for testing to generate branches to the same BB,
       // since they're an SSA edge case.
+      // Not in an S4 generic: S4 dispatch gives a default's promise the method's default
+      // (`R_execMethod`), so the default must be a promise, as GNU-R binds it.
       var defaultIsConstant =
-          parameterDefault instanceof NilSXP || parameterDefault instanceof PrimVectorSXP<?>;
+          (parameterDefault instanceof NilSXP || parameterDefault instanceof PrimVectorSXP<?>)
+              && !mentionsStandardGeneric(bc.consts().getFirst());
 
       var computeDefaultBb = defaultIsConstant ? null : cfg.addBB();
       var afterBb = cfg.addBB();
@@ -328,6 +332,23 @@ public final class BC2FirCFGCompiler {
       afterBb.appendPhiParameter(parameterPhi);
       insert(new Store(StoreType.LOCAL_VAR, parameterName), new Read(parameterPhi));
     }
+  }
+
+  /// Whether `sexp` mentions `standardGeneric`, also in inner functions and promises (which
+  /// errs toward true).
+  private static boolean mentionsStandardGeneric(SEXP sexp) {
+    return switch (sexp) {
+      case RegSymSXP symbol -> symbol.name().equals("standardGeneric");
+      case LangSXP call ->
+          mentionsStandardGeneric(call.fun())
+              || call.args().values().stream().anyMatch(BC2FirCFGCompiler::mentionsStandardGeneric);
+      case ListSXP list ->
+          list.values().stream().anyMatch(BC2FirCFGCompiler::mentionsStandardGeneric);
+      case VecSXP vector -> vector.stream().anyMatch(BC2FirCFGCompiler::mentionsStandardGeneric);
+      case BCodeSXP code ->
+          code.bc().consts().stream().anyMatch(BC2FirCFGCompiler::mentionsStandardGeneric);
+      default -> false;
+    };
   }
 
   // endregion compile closure entry
