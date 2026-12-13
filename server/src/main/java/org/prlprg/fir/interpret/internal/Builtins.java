@@ -115,9 +115,8 @@ public final class Builtins {
     registerBinaryMathBuiltin(interpreter, "+", Double::sum, x -> x);
     registerBinaryMathBuiltin(interpreter, "-", (a, b) -> a - b, x -> -x);
     registerBinaryMathBuiltin(interpreter, "*", (a, b) -> a * b, null);
-    // Only the generic versions (`builtins.fir` declares no others)
-    registerGenericBinaryMathBuiltin(interpreter, "%%", RMath::fmod, null);
-    registerGenericBinaryMathBuiltin(interpreter, "%/%", RMath::idiv, null);
+    registerBinaryMathBuiltin(interpreter, "%%", RMath::fmod, null);
+    registerBinaryMathBuiltin(interpreter, "%/%", RMath::idiv, null);
 
     // Binary math operators, to real
     registerBinaryMathToRealBuiltin(interpreter, "/", (a, b) -> a / b);
@@ -967,19 +966,19 @@ public final class Builtins {
               ? Logical.NA
               : isEqual == eq ? Logical.TRUE : Logical.FALSE;
         });
-    // (R, R) --> B | L
-    registerBinaryBoolAndLogical(
-        interpreter,
-        name,
-        Type.REAL,
+    // (R, R), (I, R), (R, I) --> B | L
+    BiFunction<Value, Value, Logical> realPred =
         (lhs, rhs) -> {
-          var a = ((Value.Real) lhs).value();
-          var b = ((Value.Real) rhs).value();
+          var a = toReal(lhs);
+          var b = toReal(rhs);
           boolean eq = a == b;
           return Double.isNaN(a) || Double.isNaN(b)
               ? Logical.NA
               : isEqual == eq ? Logical.TRUE : Logical.FALSE;
-        });
+        };
+    registerBinaryBoolAndLogical(interpreter, name, Type.REAL, Type.REAL, realPred);
+    registerBinaryBoolAndLogical(interpreter, name, Type.INTEGER, Type.REAL, realPred);
+    registerBinaryBoolAndLogical(interpreter, name, Type.REAL, Type.INTEGER, realPred);
     // (S, S) --> B | L
     registerBinaryBoolAndLogical(
         interpreter,
@@ -1000,19 +999,33 @@ public final class Builtins {
       String name,
       Type arg,
       BiFunction<Value, Value, Logical> pred) {
-    // (T, T) --> B
+    registerBinaryBoolAndLogical(interpreter, name, arg, arg, pred);
+  }
+
+  private static void registerBinaryBoolAndLogical(
+      InternalInterpreter interpreter,
+      String name,
+      Type lhs,
+      Type rhs,
+      BiFunction<Value, Value, Logical> pred) {
+    // (T, U) --> B
     interpreter.registerExternal(
         name,
-        sig(Type.BOOLEAN, Effects.NONE, arg, arg),
+        sig(Type.BOOLEAN, Effects.NONE, lhs, rhs),
         ExternalVersion.strict(
             (_, _, args, _) ->
                 new Value.Bool(pred.apply(args.getFirst(), args.get(1)) == Logical.TRUE)));
-    // (T, T) --> L
+    // (T, U) --> L
     interpreter.registerExternal(
         name,
-        sig(Type.LOGICAL, Effects.NONE, arg, arg),
+        sig(Type.LOGICAL, Effects.NONE, lhs, rhs),
         ExternalVersion.strict(
             (_, _, args, _) -> new Value.Lgl(pred.apply(args.getFirst(), args.get(1)))));
+  }
+
+  /// An unboxed integer or real as a real (integer `NA` is `NaN`).
+  private static double toReal(Value value) {
+    return value instanceof Value.Int(var i) ? RMath.fromInt(i) : ((Value.Real) value).value();
   }
 
   // endregion
@@ -2768,6 +2781,22 @@ public final class Builtins {
         "realToIndex",
         sig(Type.SHARED_INTEGER_VECTOR, Effects.NONE, Type.SHARED_REAL_VECTOR),
         vector);
+
+    // The `intToReal` intrinsic that `SpecializeIntegerValue` inserts
+    interpreter.registerExternal(
+        "intToReal",
+        sig(Type.REAL, Effects.NONE, Type.INTEGER),
+        ExternalVersion.strict(
+            (_, _, args, _) ->
+                new Value.Real(RMath.fromInt(((Value.Int) args.getFirst()).value()))));
+    interpreter.registerExternal(
+        "intToReal",
+        sig(Type.BOXED_REAL, Effects.NONE, Type.BOXED_INTEGER),
+        ExternalVersion.strict(
+            (_, _, args, _) -> {
+              var ints = (IntSXP) args.getFirst().box();
+              return new Value.Sexp(SEXPs.real(RMath.fromInt(ints.get(0))));
+            }));
   }
 
   /// GNU-R's `as.integer` of a logical, integer, or real vector that isn't an object: each

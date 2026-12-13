@@ -394,10 +394,13 @@ public final class IrPrintContext {
         p.print(args.get(1));
       }
       case Assume(var assumption) -> printAssume(p, assumption, args);
-      case Promise(var valueType, var effects, var code, var local, var expr) -> {
+      case Promise(var valueType, var effects, var code, var local, var expr, var eager) -> {
         w.write("prom");
         if (local) {
           w.write('-');
+        }
+        if (eager) {
+          w.write('=');
         }
         w.write('<');
         p.print(valueType);

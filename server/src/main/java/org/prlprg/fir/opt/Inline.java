@@ -18,6 +18,7 @@ import org.prlprg.fir.analyze.cfg.CfgReachability;
 import org.prlprg.fir.analyze.resolve.EnvironmentLiveness;
 import org.prlprg.fir.analyze.resolve.NamedVariablesOf;
 import org.prlprg.fir.analyze.resolve.OriginAnalysis;
+import org.prlprg.fir.analyze.type.InferEffects;
 import org.prlprg.fir.feedback.AbstractionFeedback;
 import org.prlprg.fir.ir.abstraction.Abstraction;
 import org.prlprg.fir.ir.argument.Argument;
@@ -178,7 +179,7 @@ public final class Inline extends AbstractionOptimization {
                 // Call arguments follow the callee's own argument (index 0).
                 stmt.args().subList(1, stmt.argCount()));
         // Inline within the promise
-        case Promise(_, _, var code, _, _) -> run(code);
+        case Promise(_, _, var code, _, _, _) -> run(code);
         default -> {}
       }
     }
@@ -200,7 +201,7 @@ public final class Inline extends AbstractionOptimization {
       // `Promise` statement.
       if (!(promiseReg instanceof AssigneeOf promiseAssignee)
           || !(promiseAssignee.statement().expression()
-              instanceof Promise(var valueType, var effects, var code, _, var promExpr))
+              instanceof Promise(var valueType, var effects, var code, _, var promExpr, var eager))
           || effects.reflect()
           || !runsInSameEnvironment(promiseAssignee.statement(), bb, statementIndex, code)) {
         return;
@@ -243,6 +244,11 @@ public final class Inline extends AbstractionOptimization {
         }
       }
 
+      // `r$x` after the force raises an error, and on the trivial promise below it would not.
+      if (InferEffects.isReflectedOn(promiseReg)) {
+        return;
+      }
+
       if (dominatingForceAssignee != null) {
         // This will never evaluate, so forward to the dominating force's result and remove it.
         if (assignee != null) {
@@ -273,7 +279,8 @@ public final class Inline extends AbstractionOptimization {
             var newPromiseCfg = new CFG(scope);
             newPromiseCfg.entry().setJump(new Jump(new Return(), List.of(new Read(returnDest))));
             var newPromiseStmt =
-                new Statement(new Promise(valueType, effects, newPromiseCfg, false, promExpr));
+                new Statement(
+                    new Promise(valueType, effects, newPromiseCfg, false, promExpr, eager));
             var newPromiseAssignee =
                 newPromiseStmt.setAssignee(
                     scope.freshName(Register.DEFAULT_NAME), Type.promise(valueType, effects));

@@ -171,7 +171,7 @@ public final class CreateBorrowedParameterVersion extends AbstractionOptimizatio
 
     for (var bb : cfg.bbs()) {
       for (var statement : bb.statements()) {
-        if (statement.expression() instanceof Promise(_, _, var code, var local, _)) {
+        if (statement.expression() instanceof Promise(_, _, var code, var local, _, _)) {
           collectEscapingCfgs(code, isEscaping || !local, escapingCfgs);
         }
       }

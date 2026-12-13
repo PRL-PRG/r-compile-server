@@ -521,6 +521,10 @@ SEXP Fir_mk_value_promise(SEXP value, SEXP env) {
   return promise;
 }
 
+SEXP Fir_mk_forced_promise(SEXP expr, SEXP value) {
+  return R_mkEVPROMISE(expr, value);
+}
+
 SEXP Fir_track_promise(SEXP promise, SEXP *tracked_list, PROTECT_INDEX idx) {
   PROTECT(promise);
   REPROTECT(*tracked_list = Rf_cons(promise, *tracked_list), idx);
@@ -896,15 +900,14 @@ SEXP Fir_force(SEXP promise) {
       SEXP forced = Fir_eval_promise(
           global_data->eval, PRENV(promise), R_ExternalPtrProtected(PRCODE(promise)));
       SET_PRVALUE(promise, forced);
-      // Unlike R's `forcePromise`, keep the environment: it's only dropped there so the GC can
-      // collect it, but FIŘ's reflective promise accesses (`Fir_reflective_load`/`_store`, i.e.
-      // `p$x`) read and write that environment, and the interpreter -- which the snapshot tests
-      // compare against -- keeps it too.
-      // TODO: drop reflective access, because we never compile it, and this is a duct-tape
-      //  solution, not fixing if the promise is forced by R
     } else {
       forcePromise(promise);
     }
+  }
+  // As R's `forcePromise`: `missing` then no longer looks the expression up in the environment, and
+  // `r$x` raises an error. Also for a `Fir_mk_value_promise`, which is evaluated before its force.
+  if (PRENV(promise) != R_NilValue) {
+    SET_PRENV(promise, R_NilValue);
   }
 
   ASSERT(PROMISE_IS_EVALUATED(promise) && TYPEOF(PRVALUE(promise)) != PROMSXP, "promise not fully forced?");
@@ -989,8 +992,9 @@ SEXP Fir_from_r_arg(SEXP env, SEXP symbol, bool keep_promise) {
 SEXP Fir_reflective_load(SEXP promise, SEXP symbol) {
   Fir_assert_symbol(symbol, "reflective_load symbol");
   ASSERT(TYPEOF(promise) == PROMSXP, "reflective_load requires a promise");
-  // A promise R itself forced (or one whose environment was elided) has no environment left, and
-  // `R_NilValue` isn't an environment: passing it on reads/writes the NULL object's fields.
+  if (PRENV(promise) == R_NilValue) {
+    Rf_error("reflective access to a forced promise");
+  }
   ASSERT(TYPEOF(PRENV(promise)) == ENVSXP,
          "reflective_load requires a promise with an environment");
 
@@ -1004,7 +1008,9 @@ SEXP Fir_reflective_load(SEXP promise, SEXP symbol) {
 SEXP Fir_reflective_store(SEXP promise, SEXP symbol, SEXP value) {
   Fir_assert_symbol(symbol, "reflective_store symbol");
   ASSERT(TYPEOF(promise) == PROMSXP, "reflective_store requires a promise");
-  // See `Fir_reflective_load`.
+  if (PRENV(promise) == R_NilValue) {
+    Rf_error("reflective access to a forced promise");
+  }
   ASSERT(TYPEOF(PRENV(promise)) == ENVSXP,
          "reflective_store requires a promise with an environment");
 
@@ -1342,11 +1348,46 @@ Fir_call_builtin_counted(int blt_idx, SEXP call, SEXP env, int argc, SEXP *args,
   return result;
 }
 
+// `x$name` of a target that is not an object, as bytecode's `DOLLAR`: the special `$` would copy its
+// argument list (`fixSubset3Args`) first. Returns whether it applied.
+static bool Fir_dollar(int blt_idx, SEXP call, int argc, SEXP *args, SEXP *names, SEXP *result) {
+  static int dollar = -2;
+  if (dollar == -2) {
+    dollar = Fir_funtab_index("$");
+  }
+  if (blt_idx != dollar || argc != 2 || names[0] == R_DotsSymbol || names[1] == R_DotsSymbol) {
+    return false;
+  }
+  SEXP x = args[0], name = args[1];
+  switch (TYPEOF(x)) {
+    case SYMSXP: case LANGSXP: case PROMSXP: case DOTSXP:
+      return false;
+    default:
+      break;
+  }
+  if (OBJECT(x)) {
+    return false;
+  }
+  if (TYPEOF(name) == SYMSXP) {
+    name = PRINTNAME(name);
+  } else if (TYPEOF(name) == STRSXP && XLENGTH(name) == 1) {
+    name = STRING_ELT(name, 0);
+  } else {
+    return false;
+  }
+  *result = R_subset3_dflt(x, name, call == NULL ? R_NilValue : call);
+  R_Visible = TRUE;
+  return true;
+}
+
 SEXP Fir_call_builtin(int blt_idx, SEXP call, SEXP env, int argc, SEXP *args, SEXP *names,
                       int nprotect, int nlinked, SEXP *linked) {
   if (R_FunTab[blt_idx].eval % 10 != 1) {
     Fir_link(nprotect, linked, 1);
-    SEXP result = Fir_call_primitive(blt_idx, call, env, argc, args, names, true, FIR_NR_NONE);
+    SEXP result;
+    if (!Fir_dollar(blt_idx, call, argc, args, names, &result)) {
+      result = Fir_call_primitive(blt_idx, call, env, argc, args, names, true, FIR_NR_NONE);
+    }
     Fir_link(nprotect, linked, -1);
     return result;
   }

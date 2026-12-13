@@ -93,6 +93,9 @@ public final class ModuleFeedbackParseContext {
 
       feedback.setNumCalls(s.readUInt());
       s.assertAndSkip("x");
+      if (s.trySkip("partial")) {
+        feedback.markPartial();
+      }
 
       s.assertAndSkip('[');
 
@@ -204,7 +207,7 @@ public final class ModuleFeedbackParseContext {
           break;
         }
         // A `/` means there's a deeper position, so this one must be an enclosing promise.
-        if (!(statement.expression() instanceof Promise(_, _, var code, _, _))) {
+        if (!(statement.expression() instanceof Promise(_, _, var code, _, _, _))) {
           throw s.fail("an enclosing scope position must be a promise, but got: " + statement);
         }
         cfg = code;

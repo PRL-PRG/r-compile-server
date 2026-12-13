@@ -356,7 +356,7 @@ public final class ElideRangeRead extends AbstractionOptimization {
   }
 
   /// Whether `callee` calls the GNU-R builtin `name` (`BASE` and `BUILTINS` have distinct copies).
-  private static boolean isBuiltin(StaticFnCallee callee, String name) {
+  static boolean isBuiltin(StaticFnCallee callee, String name) {
     var function = callee.function();
     return (function.owner() == BUILTINS || function.owner() == BASE)
         && function.name().equals(Variable.named(name));

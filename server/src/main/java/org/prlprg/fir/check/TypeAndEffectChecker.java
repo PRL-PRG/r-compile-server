@@ -418,7 +418,13 @@ public final class TypeAndEffectChecker extends Checker {
             }
           }
           case MkEnv _, Noop _, PopEnv _ -> {}
-          case Promise(var expectedInnerType, var expectedEffects, var promiseCode, _, _) -> {
+          case Promise(
+                  var expectedInnerType,
+                  var expectedEffects,
+                  var promiseCode,
+                  _,
+                  var expr,
+                  var eager) -> {
             checkWellFormed(expectedInnerType);
             if (!expectedInnerType.isValue()) {
               report(
@@ -446,6 +452,9 @@ public final class TypeAndEffectChecker extends Checker {
             }
 
             new OnCfg(promiseCode).run();
+            if (eager && (expr == null || ((Promise) expression).wrappedValue() == null)) {
+              report("An eager promise needs an expression, and its body must only return a value");
+            }
 
             var actualInnerType = inferType.of(promiseCode);
             var actualEffects = inferEffects.of(promiseCode);

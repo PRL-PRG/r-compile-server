@@ -5,6 +5,7 @@
 
 #include "../common2c/rsh_utils.h"
 #include <stdarg.h>
+#include <float.h>
 #include <stdbool.h>
 
 #ifdef __cplusplus
@@ -457,9 +458,12 @@ SEXP Fir_mk_promise_shared(SEXP site_code, SEXP env);
 #define Fir_prom_cp(data) VECTOR_ELT((data), 1)
 #define Fir_prom_local(data) ((Fir_PromiseLocalData *)STDVEC_DATAPTR(VECTOR_ELT((data), 2)))
 /// An evaluated (GNU-R) promise whose expression and value are `value`, like the promises
-/// `do.call` makes for its arguments. Unlike those, it keeps `env` (as `Fir_mk_promise`), which
-/// `Fir_reflective_load`/`_store` read, unless `value` is a symbol.
+/// `do.call` makes for its arguments. Unlike those, it keeps `env` (as `Fir_mk_promise`) until
+/// `Fir_force`, for `Fir_reflective_load`/`_store`, unless `value` is a symbol.
 SEXP Fir_mk_value_promise(SEXP value, SEXP env);
+/// An evaluated promise of `expr` and `value` without an environment, like one GNU-R forced, so
+/// `missing` reads no environment through it.
+SEXP Fir_mk_forced_promise(SEXP expr, SEXP value);
 /// Prepend `promise` to `tracked_list` (a pairlist of promises created in the current frame),
 /// re-protecting it at `idx`, and return `promise`. Used to remember which promises to mark
 /// escaped when the frame exits.
@@ -560,6 +564,12 @@ void Fir_super_store(SEXP symbol, SEXP value, SEXP env);
 /// default. If `parameter` is missing, the binding gets GNU-R's mark of a missing parameter with a
 /// default (`missing` is TRUE until it is assigned again).
 void Fir_store_parameter(SEXP symbol, SEXP value, SEXP env, SEXP parameter);
+/// `Rf_defineVar(symbol, Rf_ScalarReal(value), env)` (and `_int`, `_lgl`), but an existing binding
+/// that isn't locked or active gets the value in its cell, without an allocation, as bytecode's
+/// `SETVAR` does.
+static inline void Fir_store_real(SEXP symbol, double value, SEXP env);
+static inline void Fir_store_int(SEXP symbol, int value, SEXP env);
+static inline void Fir_store_lgl(SEXP symbol, int value, SEXP env);
 /// `call` is the source call of the FIŘ statement, or `NULL`. The callee gets it as its `call` (for
 /// errors, `sys.call()`, and dispatch). If it is `NULL`, or it has a `...` that `env` does not bind,
 /// the callee gets a call built from the arguments.

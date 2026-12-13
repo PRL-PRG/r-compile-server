@@ -23,28 +23,34 @@ import org.prlprg.sexp.SEXP;
 /// `expr` is the R source expression of the promise (what `substitute` and the other readers of
 /// `PREXPR` see), or `null` when it is unknown. It prints in brackets after the type:
 /// `prom<...>[<lang f(x)>]{ ... }`.
-public record Promise(Type valueType, Effects effects, CFG code, boolean local, @Nullable SEXP expr)
+///
+/// `eager` marks a promise that the backends create already evaluated, like a promise that GNU-R
+/// forced: its expression is `expr`, its value that of [#wrappedValue()], and it has no
+/// environment. It prints as `prom=<...>[<sym x>]{ return r; }`.
+public record Promise(
+    Type valueType, Effects effects, CFG code, boolean local, @Nullable SEXP expr, boolean eager)
     implements Expression {
   /// Creates a non-local (regular) promise without a source expression.
   public Promise(Type valueType, Effects effects, CFG code) {
-    this(valueType, effects, code, false, null);
+    this(valueType, effects, code, false, null, false);
   }
 
   /// Creates a promise without a source expression.
   public Promise(Type valueType, Effects effects, CFG code, boolean local) {
-    this(valueType, effects, code, local, null);
+    this(valueType, effects, code, local, null, false);
   }
 
-  /// If this promise has no source expression and its body only returns a register defined
-  /// outside it or a constant, that argument. The promise then wraps a known value, so the backends
-  /// create it already evaluated, with the value as its expression (like the argument promises of
-  /// `do.call`). A constant with an unboxed value (e.g. [Value.Int]) gives `null` (no boxing).
+  /// If this promise is [#eager] or has no source expression, and its body only returns a register
+  /// defined outside it or a constant, that argument. The promise then wraps a known value, so the
+  /// backends create it already evaluated, with the value as its expression (like the argument
+  /// promises of `do.call`) unless it's eager. A constant with an unboxed value (e.g. [Value.Int])
+  /// gives `null` (no boxing).
   ///
   /// An optimization must keep the body of such a promise (move no statement into it, return a
-  /// register or a SEXP constant): else the backends create an unevaluated promise without a source
-  /// expression, and a reader of `PREXPR` (e.g. `R_isMissing`) raises an error.
+  /// register or a SEXP constant): else the backends create an unevaluated promise, and a reader of
+  /// `PREXPR` (e.g. `R_isMissing`) raises an error or reads the environment.
   public @Nullable Argument wrappedValue() {
-    if (expr != null || code.bbs().size() != 1) {
+    if ((expr != null && !eager) || code.bbs().size() != 1) {
       return null;
     }
     var entry = code.entry();

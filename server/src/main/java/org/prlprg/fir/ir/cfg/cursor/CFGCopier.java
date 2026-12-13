@@ -138,7 +138,9 @@ public final class CFGCopier {
   private Statement copyStatement(Statement oldStmt, Abstraction newScope) {
     var expr = oldStmt.expression();
     Statement newStmt;
-    if (expr instanceof Promise(var valueType, var effects, var code, var local, var promExpr)) {
+    if (expr
+        instanceof
+        Promise(var valueType, var effects, var code, var local, var promExpr, var eager)) {
       // Promises hold a mutable nested CFG, which references this abstraction's registers, so copy
       // it (sharing this copier's register map).
       var newCode = new CFG(newScope);
@@ -146,7 +148,7 @@ public final class CFGCopier {
       newStmt =
           new Statement(
               oldStmt.comments().copy(),
-              new Promise(valueType, effects, newCode, local, promExpr),
+              new Promise(valueType, effects, newCode, local, promExpr, eager),
               List.of());
     } else {
       newStmt = new Statement(oldStmt.comments().copy(), expr, List.copyOf(oldStmt.args()));

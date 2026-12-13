@@ -86,7 +86,7 @@ public final class SchedulePure extends AbstractionOptimization {
   }
 
   private static boolean isValuePromise(Statement statement) {
-    if (!(statement.expression() instanceof Promise(_, _, var code, _, _))
+    if (!(statement.expression() instanceof Promise(_, _, var code, _, _, _))
         || code.bbs().size() != 1) {
       return false;
     }
@@ -317,14 +317,17 @@ public final class SchedulePure extends AbstractionOptimization {
     /// give the body's registers two definitions.
     private Statement copy(Statement statement) {
       if (!(statement.expression()
-          instanceof Promise(var valueType, var effects, var code, var local, var expr))) {
+          instanceof
+          Promise(var valueType, var effects, var code, var local, var expr, var eager))) {
         return statement.copy((_, argument) -> argument);
       }
       var body = new CFG(scope);
       CFGCopier.copyTo(body, code);
       var copy =
           new Statement(
-              statement.comments(), new Promise(valueType, effects, body, local, expr), List.of());
+              statement.comments(),
+              new Promise(valueType, effects, body, local, expr, eager),
+              List.of());
       copy.setSource(statement.source());
       var assignee = Objects.requireNonNull(statement.assignee());
       copy.setAssignee(assignee.name(), assignee.type());
