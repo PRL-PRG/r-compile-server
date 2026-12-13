@@ -151,6 +151,12 @@ public class GNURSession implements RSession {
     // Bootstrap the namespace
     prepareNamespace(name, version);
 
+    // A package without R code (such as `datasets`) has no package database, so its namespace has
+    // no bindings.
+    if (!pkgDir.resolve("R").resolve(name + ".rdx").toFile().isFile()) {
+      return;
+    }
+
     // Load the package
     try {
       // getParent() because we add the name of the package to the path in readPackageDatabase

@@ -53,6 +53,17 @@ public class GNURSessionTest {
     Assertions.assertFalse(ns.bindings().isEmpty());
   }
 
+  /// `methods` refers to the namespace of `datasets`, which has no R code and no package database.
+  @Test
+  public void testLoadPackageWithoutRCode() throws IOException {
+    var session = new GNURSession(RVersion.LATEST_AWARE, RDir, libDir);
+    var version = new DESCRIPTION(libDir.resolve("methods").resolve("DESCRIPTION")).getVersion();
+
+    session.loadPackage("methods", version);
+
+    Assertions.assertFalse(session.getNamespace("methods", version).bindings().isEmpty());
+  }
+
   @Test
   public void testLoadBase() throws IOException {
     var session = new GNURSession(RVersion.LATEST_AWARE, RDir, null);
