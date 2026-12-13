@@ -2311,7 +2311,9 @@ public final class Fir2CCompiler {
                 var parameter = entryParameter(variable, args.getFirst());
                 switch (storeType) {
                   case LOCAL_VAR -> {
-                    if (args.getFirst() instanceof Read(AssigneeOf box)
+                    if (variable.equals(NamedVariable.DOTS)) {
+                      cCode.stmt("Fir_store_dots(%s, %s);", arg, VAR_ENV);
+                    } else if (args.getFirst() instanceof Read(AssigneeOf box)
                         && storedBoxKind(box.statement()) instanceof String kind) {
                       cCode.stmt(
                           "Fir_store_%s(%s, %s, %s);",

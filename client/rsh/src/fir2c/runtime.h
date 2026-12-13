@@ -564,6 +564,9 @@ void Fir_super_store(SEXP symbol, SEXP value, SEXP env);
 /// default. If `parameter` is missing, the binding gets GNU-R's `MISSING` mark of an unsupplied
 /// parameter, which `missing` and S4 dispatch read until the binding is assigned again.
 void Fir_store_parameter(SEXP symbol, SEXP value, SEXP env, SEXP parameter);
+/// `Rf_defineVar` of `...`. FIŘ's empty dots value is `NULL`, but the binding is what
+/// `applyClosure` binds, the missing argument, which `missing(...)` and `get("...")` read.
+void Fir_store_dots(SEXP value, SEXP env);
 /// `Rf_defineVar(symbol, Rf_ScalarReal(value), env)` (and `_int`, `_lgl`), but an existing binding
 /// that isn't locked or active gets the value in its cell, without an allocation, as bytecode's
 /// `SETVAR` does.

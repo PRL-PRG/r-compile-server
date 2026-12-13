@@ -1044,13 +1044,17 @@ SEXP Fir_super_load(SEXP symbol, SEXP env) {
 
 void Fir_store_parameter(SEXP symbol, SEXP value, SEXP env, SEXP parameter) {
   Rf_defineVar(symbol, value, env);
-  if (parameter == R_MissingArg && symbol != R_DotsSymbol) {
+  if (parameter == R_MissingArg) {
     // `applyClosure` marks an unsupplied parameter with `MISSING` 1, or 2 if it has a default.
     R_varloc_t loc = R_findVarLocInFrame(env, symbol);
     if (!R_VARLOC_IS_NULL(loc)) {
       SET_MISSING(loc.cell, value == R_MissingArg ? 1 : 2);
     }
   }
+}
+
+void Fir_store_dots(SEXP value, SEXP env) {
+  Rf_defineVar(R_DotsSymbol, value == R_NilValue ? R_MissingArg : value, env);
 }
 
 void Fir_super_store(SEXP symbol, SEXP value, SEXP env) {
@@ -2203,13 +2207,6 @@ SEXP Fir_bc_baseline_code(SEXP pool) {
   return code;
 }
 
-// What to bind `...` to in a bytecode baseline's environment, given a FIŘ `dots` value: FIŘ code
-// passes dots as a `DOTSXP` (or `NULL` when empty), but bytecode expects what `applyClosure`
-// binds `...` to, a `DOTSXP` (or the missing argument when empty).
-static SEXP Fir_dots_for_bytecode(SEXP dots) {
-  return dots == R_NilValue ? R_MissingArg : dots;
-}
-
 SEXP Fir_bc_baseline_call(SEXP pool, SEXP env, int argc, SEXP const *args) {
   // Count the call, which becomes the version's number of recorded calls
   // (nothing else records it: the JIT only records individual instructions).
@@ -2226,7 +2223,8 @@ SEXP Fir_bc_baseline_call(SEXP pool, SEXP env, int argc, SEXP const *args) {
     ASSERT(formal != R_NilValue, "bytecode baseline called with more arguments than formals");
     SEXP value = args[i];
     if (TAG(formal) == R_DotsSymbol) {
-      value = Fir_dots_for_bytecode(value);
+      Fir_store_dots(value, env);
+      continue;
     }
     if (value == R_MissingArg && CAR(formal) != R_MissingArg) {
       // Bind a missing argument that has a default as a promise of the default,
