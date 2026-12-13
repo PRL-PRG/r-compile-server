@@ -445,7 +445,8 @@ of calls.
   threshold 3 and 5, connects to `FirTestServer` in deterministic mode, and calls a closure. The
   test checks the tier after each group of calls, that the closure runs native code, and that the
   server has one module for the closure, for a named client. Its `sharedByProcesses` method checks
-  that two R processes that run the same script get the same module id. Its `reflection` method checks that a closure that
+  that two R processes that run the same script share the work: the response cache for a module
+  without stubs, else the module id and the object file. Its `reflection` method checks that a closure that
   reflects on its environment (`get`) returns plain R's values in the optimized tier. It doesn't use `GNUR#rshInstance`, because enabling
   GNU-R's JIT would change what the eval tests run.
 - `StubThresholdTest` runs one example with the stub threshold 2, and checks that the run leaves
@@ -460,7 +461,13 @@ of calls.
   request for two clients at the same time, and checks the shared id, one C compile, and a session
   for each client. `testCompileFirClosureTwice` checks the counter suffix.
   `testCompileFirClosureIndependentOfEarlierCompiles` sends a benchmark closure (GNU-R bytecode),
-  then three others, then the first again for another client, which must hit the object cache.
+  then three others, then (after it empties the response cache) the first again for another
+  client, which must hit the object cache. `testCompileFirClosureCached`,
+  `testCompileFirClosureWithStubsNotCached` and `testCompileFirClosureCachedTwice` check the
+  response cache: a hit runs no front end and registers no session, a module with stubs is never
+  served from it, and a client that already has the id compiles again.
+  `testCompileFirClosureFailureReleasesId` and `testModuleIdsDifferAcrossServerRuns` check the
+  release of an id and the salt.
 - `ManualFirServer` (test sources) serves one example for running `eval.R` by hand.
 - `VersionBenchmark` (a benchmark, not a test) runs a `#? benchmark:` example's call on the lazy
   module through `EvalQuery`'s path, with the client's default threshold (10). It runs the
