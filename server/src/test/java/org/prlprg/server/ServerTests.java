@@ -730,4 +730,43 @@ public class ServerTests {
     assert blockingStub != null;
     return blockingStub.compileFirClosure(request.toBuilder().setClient(client).build());
   }
+
+  /// GNU-R's bytecode doesn't count the value of `break` or `return` on its stack, so the code
+  /// after one (fannkuch has both) has a short stack.
+  @Test
+  void testCompileFirClosureGnurBytecodeAfterBreakAndReturn() throws Exception {
+    assert blockingStub != null;
+    var response =
+        blockingStub.compileFirClosure(
+            gnurBytecodeRequest("bench_shootout_fannkuchredux.R", "fannkuch"));
+    assertFalse(response.getModule().isEmpty());
+  }
+
+  /// [#benchmarkRequest], but with GNU-R's bytecode: `environment<-` drops a closure's bytecode,
+  /// so this compiles after it.
+  private static Messages.FirClosureRequest gnurBytecodeRequest(String example, String name)
+      throws IOException {
+    var source = Files.readString(Path.of("src/test/resources/org/prlprg/examples/R/" + example));
+    var definitions = source.substring(0, source.indexOf("#? benchmark:"));
+    var closure =
+        (RawSXP)
+            GNUR.instance()
+                .eval(
+                    """
+                    local({
+                      %s
+                      f <- %s
+                      environment(f) <- globalenv()
+                      f <- compiler::cmpfun(f)
+                      stopifnot(typeof(.Internal(bodyCode(f))) == "bytecode")
+                      serialize(f, NULL, xdr = TRUE, version = 2)
+                    })"""
+                        .formatted(definitions, name));
+    return Messages.FirClosureRequest.newBuilder()
+        .setClosure(ByteString.copyFrom(closure.data()))
+        .setName(name)
+        .setThreshold(10)
+        .setCcOpt(3)
+        .build();
+  }
 }

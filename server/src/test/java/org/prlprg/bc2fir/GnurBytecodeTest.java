@@ -33,4 +33,23 @@ class GnurBytecodeTest {
     assertTrue(body.contains("`[") && body.contains("%<"), body);
     assertFalse(body.contains("ldf `["), body);
   }
+
+  /// GNU-R's bytecode doesn't count the value of `break`, `next` or `return` on its stack, and
+  /// still has the code after one.
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "function(n) { while (TRUE) { if (n) break; n <- 1 }; n }",
+        "function(n) { for (i in n) { if (i) { n <- 2; break }; n <- 1 }; n }",
+        "function(n) { for (i in n) { if (i) next; n <- 1 }; n }",
+        "function(n) { if (n) return(n); n <- 1; n }",
+        "function(n) { while (TRUE) { n <- 1; break }; n }"
+      })
+  void codeAfterJump(@Language("R") String source) {
+    var r = GNUR.instance();
+    var closure = (CloSXP) r.eval("compiler::cmpfun(" + source + ")");
+    BC2FirClosureCompiler.compile(r.getSession(), new Module(), "f", closure, null)
+        .baseline()
+        .body();
+  }
 }

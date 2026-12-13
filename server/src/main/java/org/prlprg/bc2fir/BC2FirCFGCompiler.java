@@ -203,6 +203,13 @@ public final class BC2FirCFGCompiler {
   private final Set<String> unknownCallees;
   private final Map<Integer, BB> bbByLabel = new HashMap<>();
   private final Set<BB> bbsWithPhis = new HashSet<>();
+  /// The blocks that a live block jumps to. GNU-R's compiler doesn't count the value of a `break`,
+  /// `next` or `return` on its stack, so the code after one has a stack that is one value short,
+  /// and it never runs. It's compiled into dead blocks, whose jumps are `unreachable` and so don't
+  /// give a block its phis.
+  private final Set<BB> liveBbs = new HashSet<>();
+  private final Set<BB> deadBbs = new HashSet<>();
+  private boolean isDead = false;
   private int bcPos = 0;
   private final CFGCursor cursor;
   private int numDeopts = 0;
@@ -437,7 +444,9 @@ public final class BC2FirCFGCompiler {
     switch (instr) {
       case BcInstr.Return() -> {
         var retVal = pop();
-        assertStackForReturn();
+        if (!isDead) {
+          assertStackForReturn();
+        }
 
         if (returnSetsVisible(retVal)) {
           insert(intrinsic("setVisible"));
@@ -499,7 +508,9 @@ public final class BC2FirCFGCompiler {
         var bodyBb = bbAfterCurrent();
         var endBb = bbAt(end);
 
-        ensurePhiInputsForStack(endBb);
+        if (!isDead) {
+          ensurePhiInputsForStack(endBb);
+        }
 
         pushWhileOrRepeatLoop(bodyBb, endBb);
       }
@@ -1308,6 +1319,9 @@ public final class BC2FirCFGCompiler {
     if (loop.type != type) {
       throw fail("expected a " + type + " loop");
     }
+    if (isDead) {
+      return;
+    }
     if ((cursor.bb() != loop.end
             // If there is a `break` instruction in a for loop, there will be a label at `EndFor`,
             // so `loop.end` will only consist of a `Goto` to the "real" end BB. This is allowed,
@@ -1549,7 +1563,17 @@ public final class BC2FirCFGCompiler {
 
   // region `moveTo` and phis
   /// Move the cursor to the basic block and replace all stack arguments with its phi parameters.
+  ///
+  /// A block that no live block jumps to is dead, and gets phis for the current stack if it has
+  /// none.
   private void moveTo(BB bb) {
+    isDead = !liveBbs.contains(bb);
+    if (isDead) {
+      deadBbs.add(bb);
+      if (!bbsWithPhis.contains(bb)) {
+        ensurePhiInputsForStack(bb);
+      }
+    }
     if (!bbsWithPhis.contains(bb)) {
       throw fail("moved to BB before adding phis: " + bb.label());
     }
@@ -1566,7 +1590,10 @@ public final class BC2FirCFGCompiler {
 
   /// A jump target to the given [BB] with all variables on the stack as arguments.
   private Target target(BB bb) {
-    ensurePhiInputsForStack(bb);
+    // A dead block's jump becomes `unreachable` (see `setJump`).
+    if (!isDead) {
+      ensurePhiInputsForStack(bb);
+    }
     return new Target(bb, ImmutableList.copyOf(stack));
   }
 
@@ -1685,13 +1712,8 @@ public final class BC2FirCFGCompiler {
       // different position.
       cfg.removeBB(newBb);
     } else {
-      // IN THEORY, we could get a stack imbalance, because we're coming from a different position.
-      // IN PRACTICE, we haven't gotten one so far, with the two "for whatever reason" stack
-      // modifications in `addBcInstrIrInstrs`.
-      // An ideal solution would be hard because we don't know what the correct stack size is.
-      ensurePhiInputsForStack(newBb);
-      // This block will be removed by cleanup, but we need to iterate the bytecode instructions
-      // because they may alter the stack, and in practice they alter it correctly.
+      // The code after the jump is dead (see `liveBbs`), but it's still compiled, because it
+      // continues the loops, calls and assignments that the live code started. Cleanup removes it.
       moveTo(newBb);
     }
   }
@@ -1701,7 +1723,17 @@ public final class BC2FirCFGCompiler {
   /// Afterward, you can't call any overloads of `insert` or [#setJump(Jump)] until [#moveTo(BB)].
   private void setJump(Jump jump) {
     cursor.advance();
+    if (isDead) {
+      cursor.replace(new Jump(new Unreachable()));
+      return;
+    }
     cursor.replace(jump);
+    for (var successor : cursor.bb().successors()) {
+      if (deadBbs.contains(successor)) {
+        throw fail("live jump to " + successor.label() + ", which was compiled as dead");
+      }
+      liveBbs.add(successor);
+    }
   }
 
   /// Whether a `return` of `value` sets `R_Visible` on. In GNU-R's bytecode, the instruction that
@@ -1860,6 +1892,9 @@ public final class BC2FirCFGCompiler {
   /// The bytecode is stack-based and IR is SSA-form, see [#push(Argument)] for more
   /// explanation.
   private Argument pop() {
+    if (stack.isEmpty() && isDead) {
+      return new Constant(SEXPs.NULL);
+    }
     require(!stack.isEmpty(), () -> "node stack underflow");
     return stack.removeLast();
   }
@@ -1870,6 +1905,9 @@ public final class BC2FirCFGCompiler {
   /// The bytecode is stack-based and IR is SSA-form, see [#push(Argument)] for more
   /// explanation.
   private Argument top() {
+    if (stack.isEmpty() && isDead) {
+      return new Constant(SEXPs.NULL);
+    }
     require(!stack.isEmpty(), () -> "no node on stack");
     return stack.getLast();
   }
