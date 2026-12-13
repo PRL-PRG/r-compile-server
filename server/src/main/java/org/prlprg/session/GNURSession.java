@@ -149,6 +149,7 @@ public class GNURSession implements RSession {
     }
 
     // Bootstrap the namespace
+    var created = !namespaces.containsKey(name + version);
     prepareNamespace(name, version);
 
     // A package without R code (such as `datasets`) has no package database, so its namespace has
@@ -157,14 +158,21 @@ public class GNURSession implements RSession {
       return;
     }
 
-    // Load the package
+    // Load the package. If it fails, remove the namespace it registered, so that no request gets
+    // it without bindings and a later request tries again.
+    var loaded = false;
     try {
       // getParent() because we add the name of the package to the path in readPackageDatabase
       var bindings = readPackageDatabase(this, pkgDir.getParent(), name);
       var ns = namespaces.get(name + version);
       ns.setBindings(bindings);
+      loaded = true;
     } catch (IOException e) {
       throw new RuntimeException(e);
+    } finally {
+      if (!loaded && created) {
+        namespaces.remove(name + version);
+      }
     }
   }
 

@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.prlprg.RVersion;
+import org.prlprg.session.gnur.GNUR;
 
 public class GNURSessionTest {
   private static final Path RDir = R_DIRECTORY;
@@ -62,6 +63,30 @@ public class GNURSessionTest {
     session.loadPackage("methods", version);
 
     Assertions.assertFalse(session.getNamespace("methods", version).bindings().isEmpty());
+  }
+
+  /// A load that fails leaves no namespace, so a later `getNamespace` loads the package again.
+  @Test
+  public void testFailedLoadIsRetried() throws IOException {
+    var pkgDir = tempDir.resolve("broken");
+    Files.createDirectories(pkgDir.resolve("R"));
+    Files.writeString(pkgDir.resolve("DESCRIPTION"), "Package: broken\nVersion: 1.0\n");
+    Files.writeString(pkgDir.resolve("R/broken.rdx"), "not a package database");
+    var session = new GNURSession(RVersion.LATEST_AWARE, RDir, tempDir);
+
+    Assertions.assertThrows(RuntimeException.class, () -> session.getNamespace("broken", "1.0"));
+    Assertions.assertThrows(RuntimeException.class, () -> session.getNamespace("broken", "1.0"));
+
+    GNUR.instance()
+        .eval(
+            """
+            from <- new.env()
+            from$f <- function() 1
+            tools:::makeLazyLoadDB(from, "%s")
+            NULL
+            """
+                .formatted(pkgDir.resolve("R/broken")));
+    Assertions.assertTrue(session.getNamespace("broken", "1.0").getLocal("f").isPresent());
   }
 
   @Test
