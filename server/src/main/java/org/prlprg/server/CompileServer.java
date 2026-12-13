@@ -55,6 +55,11 @@ public class CompileServer {
     return service.objectCacheStats();
   }
 
+  /// The statistics of the cache of `CompileFirClosure` responses.
+  public CacheStats closureCacheStats() {
+    return service.closureCacheStats();
+  }
+
   public void start() throws Exception {
     server.start();
     logger.info("Server started, listening on " + port());

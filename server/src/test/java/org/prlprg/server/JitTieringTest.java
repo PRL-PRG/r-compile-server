@@ -248,23 +248,36 @@ class JitTieringTest {
   }
 
   /// Two R processes that run the same script send the same closure, so their modules have the same
-  /// id, and the server compiles their C once: the second process compiles nothing.
+  /// id, and the second process compiles nothing: it gets the first one's response if the module
+  /// has no stub (without a recording), else its own session with the first one's object file.
+  /// The threshold is one no other test uses, so the first process compiles.
   @Test
   void sharedByProcesses() throws Exception {
     var server = FirTestServer.instance();
     var modules = server.firModules();
     var before = Set.copyOf(modules.keys());
-    runR(SCRIPT.formatted(3, server.port()));
-    var afterFirst = server.objectCacheStats();
-    runR(SCRIPT.formatted(3, server.port()));
-    var second = server.objectCacheStats().minus(afterFirst);
+    runR(SCRIPT.formatted(4, server.port()));
+    var first = newModules(modules, before);
+    var objects = server.objectCacheStats();
+    var closures = server.closureCacheStats();
+    runR(SCRIPT.formatted(4, server.port()));
+    var secondObjects = server.objectCacheStats().minus(objects);
+    var secondClosures = server.closureCacheStats().minus(closures);
     var made = newModules(modules, before);
     try {
-      assertEquals(2, made.size(), made::toString);
-      assertNotEquals(made.getFirst().client(), made.getLast().client());
-      assertEquals(made.getFirst().id(), made.getLast().id());
-      assertTrue(second.requestCount() > 0, second::toString);
-      assertEquals(0, second.loadCount(), second::toString);
+      assertEquals(1, first.size(), first::toString);
+      var key = first.getFirst();
+      if (Objects.requireNonNull(modules.get(key.client(), key.id())).session().stubs().isEmpty()) {
+        assertEquals(first, made);
+        assertEquals(1, secondClosures.hitCount(), secondClosures::toString);
+        assertEquals(0, secondObjects.requestCount(), secondObjects::toString);
+      } else {
+        assertEquals(2, made.size(), made::toString);
+        assertNotEquals(made.getFirst().client(), made.getLast().client());
+        assertEquals(made.getFirst().id(), made.getLast().id());
+        assertTrue(secondObjects.requestCount() > 0, secondObjects::toString);
+        assertEquals(0, secondObjects.loadCount(), secondObjects::toString);
+      }
     } finally {
       made.forEach(k -> modules.remove(k.client(), k.id()));
     }

@@ -18,8 +18,11 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jspecify.annotations.Nullable;
@@ -78,6 +81,28 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
 
   private static final long OBJECT_CACHE_BYTES = 64L << 20;
 
+  /// Responses of `CompileFirClosure` whose module has no stub, shared by all clients. Such a
+  /// module's session never changes, since no stub can request a version, so a client that claims
+  /// the same id gets the same response. The value is empty for a module with stubs: each client
+  /// then compiles its own.
+  private final Cache<ClosureKey, Optional<Messages.FirClosureResponse>> closures =
+      CacheBuilder.newBuilder()
+          .maximumWeight(CLOSURE_CACHE_BYTES)
+          .weigher(
+              (ClosureKey _, Optional<Messages.FirClosureResponse> response) ->
+                  64 + response.map(Messages.FirClosureResponse::getSerializedSize).orElse(0))
+          .recordStats()
+          .build();
+
+  private static final long CLOSURE_CACHE_BYTES = 64L << 20;
+
+  /// What a `CompileFirClosure` response is compiled from: the request's [#requestDigest] and the
+  /// state of the headers.
+  private record ClosureKey(HashCode request, HashCode headers) {}
+
+  /// How many times the front end compiled a closure for `CompileFirClosure`.
+  private final AtomicInteger frontEnds = new AtomicInteger();
+
   /// What an object file is compiled from: the hash of the C, the state of the headers it can
   /// include ([RshCompiler#headersStamp()]), and the compiler options.
   private record ObjectKey(
@@ -99,6 +124,21 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
   /// The statistics of the object file cache.
   CacheStats objectCacheStats() {
     return objects.stats();
+  }
+
+  /// The statistics of the cache of `CompileFirClosure` responses.
+  CacheStats closureCacheStats() {
+    return closures.stats();
+  }
+
+  /// How many times the front end compiled a closure for `CompileFirClosure`.
+  int frontEnds() {
+    return frontEnds.get();
+  }
+
+  /// Empty the cache of `CompileFirClosure` responses.
+  void clearClosureCache() {
+    closures.invalidateAll();
   }
 
   private static String genSymbol(Messages.Function function) {
@@ -359,10 +399,15 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
             ccOpt,
             variant,
             versionStats);
+    return get(objects, key, () -> compileObject(text, prefix, ccOpt, variant, versionStats));
+  }
+
+  /// `cache`'s value for `key`, which `loader` computes if absent, with the loader's exception
+  /// unwrapped (for example to keep the C compiler's error text).
+  private static <K, V> V get(Cache<K, V> cache, K key, Callable<V> loader) throws Exception {
     try {
-      return objects.get(key, () -> compileObject(text, prefix, ccOpt, variant, versionStats));
+      return cache.get(key, loader);
     } catch (ExecutionException | UncheckedExecutionException e) {
-      // Keep the C compiler's error text.
       throw e.getCause() instanceof Exception cause ? cause : e;
     }
   }
@@ -389,9 +434,8 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     }
   }
 
-  /// The id of the module for `request`, before [FirModules#claimId] makes it unique for the
-  /// client: a hash of the fields that the module's code depends on.
-  private static String moduleIdBase(Messages.FirClosureRequest request) {
+  /// A hash of the fields of `request` that the module's code depends on: all but `client`.
+  static HashCode requestDigest(Messages.FirClosureRequest request) {
     var hasher = Hashing.sha256().newHasher();
     for (var bytes :
         List.of(
@@ -400,16 +444,57 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
             ByteString.copyFromUtf8(request.getName()))) {
       hasher.putInt(bytes.size()).putBytes(bytes.asReadOnlyByteBuffer());
     }
-    hasher
+    return hasher
         .putBoolean(request.hasRecording())
         .putInt(request.getThreshold())
-        .putInt(request.getCcOpt());
-    // Not `m`, which starts the ids of `FirModules#freshId`.
-    return "h" + hasher.hash().toString().substring(0, 16);
+        .putInt(request.getCcOpt())
+        .hash();
   }
 
+  /// The id of the module for the request with `digest`, before [FirModules#claimId] makes it
+  /// unique for the client.
+  private static String moduleIdBase(HashCode digest) {
+    // Not `m`, which starts the ids of `FirModules#freshId`.
+    return "h" + digest.toString().substring(0, 16);
+  }
+
+  /// Claim the module id for `request`, and answer from [#closures] if possible, else compile.
   private Messages.FirClosureResponse compileFirClosure(Messages.FirClosureRequest request)
       throws Exception {
+    var digest = requestDigest(request);
+    var base = moduleIdBase(digest);
+    var id = firModules.claimId(request.getClient(), base);
+    // A suffixed id gives other C names, so only the base id's response is shared.
+    if (!id.equals(base)) {
+      return compileFirClosure(request, id).response();
+    }
+    var own = new AtomicReference<Messages.FirClosureResponse>();
+    var cached =
+        get(
+            closures,
+            new ClosureKey(digest, RshCompiler.headersStamp()),
+            () -> {
+              var compiled = compileFirClosure(request, id);
+              own.set(compiled.response());
+              return compiled.hasStubs() ? Optional.empty() : Optional.of(compiled.response());
+            });
+    if (own.get() != null) {
+      return own.get();
+    }
+    if (cached.isPresent()) {
+      logger.info("Found closure " + request.getName() + " in the closure cache");
+      return cached.get();
+    }
+    return compileFirClosure(request, id).response();
+  }
+
+  /// A response of `CompileFirClosure`, and whether its module has stubs.
+  private record CompiledClosure(Messages.FirClosureResponse response, boolean hasStubs) {}
+
+  /// Run the front end and the C compiler for `request`, and register the module as `id`.
+  private CompiledClosure compileFirClosure(Messages.FirClosureRequest request, String id)
+      throws Exception {
+    frontEnds.incrementAndGet();
     var rSession = session();
     if (!(RDSReader.readByteString(rSession, request.getClosure()) instanceof CloSXP closure)) {
       throw new IllegalArgumentException("Not a closure");
@@ -445,11 +530,7 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
 
     var fir2cSession =
         new Fir2CSession(
-            firModules.claimId(request.getClient(), moduleIdBase(request)),
-            module,
-            rSession,
-            bytecodes,
-            ImmutableSet.of(Option.COMPILE_REFERENCED_FUNCTIONS));
+            id, module, rSession, bytecodes, ImmutableSet.of(Option.COMPILE_REFERENCED_FUNCTIONS));
     CompiledModule compiled;
     synchronized (fir2cSession) {
       compiled = Fir2CCompiler.compile(fir2cSession, function);
@@ -459,14 +540,18 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
         compileObject(
             compiled.code(), "fir_closure", request.getCcOpt(), RuntimeVariant.FIR2C, false);
 
+    var response =
+        Messages.FirClosureResponse.newBuilder()
+            .setModule(fir2cSession.id())
+            .setCode(ByteString.copyFrom(code))
+            .setConstants(RDSWriter.writeByteString(compiled.constantPool()))
+            .setInit(Fir2CCompiler.functionInitCName(fir2cSession, function))
+            .setFromR(Fir2CCompiler.functionFromRCName(fir2cSession, function))
+            .build();
     firModules.register(request.getClient(), fir2cSession, request.getCcOpt(), false);
-    return Messages.FirClosureResponse.newBuilder()
-        .setModule(fir2cSession.id())
-        .setCode(ByteString.copyFrom(code))
-        .setConstants(RDSWriter.writeByteString(compiled.constantPool()))
-        .setInit(Fir2CCompiler.functionInitCName(fir2cSession, function))
-        .setFromR(Fir2CCompiler.functionFromRCName(fir2cSession, function))
-        .build();
+    var stubs = fir2cSession.stubs().size();
+    logger.info("Compiled closure " + name + " into module " + id + " with " + stubs + " stubs");
+    return new CompiledClosure(response, stubs > 0);
   }
 
   @Override
@@ -521,6 +606,7 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
       bcCache.clear();
       nativeCache.clear();
       objects.invalidateAll();
+      clearClosureCache();
     } else {
       for (var hash : hashes) {
         logger.info("Clearing cache entry for hash " + hash);

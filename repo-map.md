@@ -514,7 +514,7 @@ Paths are from the repository root. Keep this file current when you add, move, o
 ### `server/`
 
 - `CompileServer.java` — The gRPC server and its main: serves CompileService on a port.
-- `CompileService.java` — The gRPC service: Init, Compile, CompileFirVersion, CompileFirClosure; the object file cache shared by clients.
+- `CompileService.java` — The gRPC service: Init, Compile, CompileFirVersion, CompileFirClosure; the caches of object files and of responses for modules without stubs, shared by clients.
 - `FirModules.java` — The FIŘ modules that clients run, by client and module id.
 
 ### `service/`

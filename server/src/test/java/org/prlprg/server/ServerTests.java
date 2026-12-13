@@ -555,6 +555,7 @@ public class ServerTests {
     assertTrue(service.objectCacheStats().loadCount() > loads);
 
     loads = service.objectCacheStats().loadCount();
+    service.clearClosureCache();
     var again = blockingStub.compileFirClosure(d.toBuilder().setClient("y").build());
     assertEquals(first.getModule(), again.getModule());
     assertEquals(loads, service.objectCacheStats().loadCount(), "the object file of `x`'s request");
@@ -639,5 +640,69 @@ public class ServerTests {
           assert blockingStub != null;
           Messages.InitResponse response = blockingStub.init(initRequest);
         });
+  }
+
+  /// A module without stubs runs the front end once: concurrent and later clients get the same
+  /// response, and no session, since no stub can ask for a version. A `ClearCache` without hashes
+  /// empties the cache.
+  @Test
+  void testCompileFirClosureCached() throws Exception {
+    assert blockingStub != null;
+    var request = addOneRequest().toBuilder().clearRecording().build();
+    var frontEnds = service.frontEnds();
+    var responses =
+        concurrently(
+            List.of("a", "b").stream()
+                .<Callable<Messages.FirClosureResponse>>map(
+                    client ->
+                        () ->
+                            blockingStub.compileFirClosure(
+                                request.toBuilder().setClient(client).build()))
+                .toList());
+    var module = responses.getFirst().getModule();
+    assertEquals(responses.getFirst(), responses.getLast());
+    assertEquals(frontEnds + 1, service.frontEnds());
+    var registered = List.copyOf(firModules.keys());
+    assertEquals(1, registered.size(), registered::toString);
+    var entry = Objects.requireNonNull(firModules.get(registered.getFirst().client(), module));
+    assertEquals(List.of(), entry.session().stubs(), "the module must have no stub");
+
+    assertEquals(responses.getFirst(), compileFirClosure(request, "c"));
+    assertEquals(frontEnds + 1, service.frontEnds());
+    assertNull(firModules.get("c", module));
+
+    blockingStub.clearCache(Messages.ClearCacheRequest.getDefaultInstance());
+    compileFirClosure(request, "d");
+    assertEquals(frontEnds + 2, service.frontEnds());
+  }
+
+  /// A module with stubs is never served from the cache: each client gets its own session.
+  @Test
+  void testCompileFirClosureWithStubsNotCached() throws Exception {
+    var request = addOneRequest();
+    var frontEnds = service.frontEnds();
+    for (var client : List.of("a", "b")) {
+      var module = compileFirClosure(request, client).getModule();
+      var entry = Objects.requireNonNull(firModules.get(client, module));
+      assertFalse(entry.session().stubs().isEmpty(), "the module must have a stub");
+    }
+    assertEquals(frontEnds + 2, service.frontEnds());
+  }
+
+  /// A client that already has the id of a module without stubs gets a fresh compile, under a new
+  /// id.
+  @Test
+  void testCompileFirClosureCachedTwice() throws Exception {
+    var request = addOneRequest().toBuilder().clearRecording().build();
+    var first = compileFirClosure(request, "a").getModule();
+    var frontEnds = service.frontEnds();
+    assertEquals(first + "_1", compileFirClosure(request, "a").getModule());
+    assertEquals(frontEnds + 1, service.frontEnds());
+  }
+
+  private Messages.FirClosureResponse compileFirClosure(
+      Messages.FirClosureRequest request, String client) {
+    assert blockingStub != null;
+    return blockingStub.compileFirClosure(request.toBuilder().setClient(client).build());
   }
 }

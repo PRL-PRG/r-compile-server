@@ -189,6 +189,16 @@ empty id is the anonymous client.
   gets its own correct session. Only byte-identical C text shares an object file, so a difference
   in the C causes a miss, not a wrong result. For warm benchmark closures at `-O3`, the front end
   takes 10 to 130 ms, and the C compiler takes 80 to 210 ms.
+- The exception is a module without stubs (also in the functions it references). No stub can
+  request a version of it, so its session never changes. `CompileService` keeps the responses of
+  such modules in a second cache (at most 64 MiB). The key is the SHA-256 of the request fields
+  (all but `client`) and the headers' state, not the module id, so two requests never share a
+  response by a collision of ids. A client whose claimed id is the unsuffixed one gets the cached
+  response, and the server registers no session for it: a stub request for the module answers
+  `NOT_FOUND`, which no stub sends. A suffixed id has other C names, so it takes the normal path.
+  Concurrent misses wait for one front end. For a module with stubs, the cache keeps an empty
+  entry, and each client compiles its own session. A `ClearCache` without hashes empties the
+  cache.
 - All clients share one `GNURSession`. The first `Init` creates it. A later `Init` with a
   different R version only logs a warning: the server has one R installation, and the version is
   only a label.
@@ -353,6 +363,10 @@ The server (`CompileService#compileFirClosure`) does these steps:
    the object file, the constant pool, and the C names of the function's initializer and from-R
    function.
 
+Before step 1, it claims the module id. If another client got the same request and the module has
+no stub, it answers with that client's response and skips the steps (see
+[Several clients](#several-clients)).
+
 ### The threshold
 
 The client has one threshold (`Fir_jit_threshold`, default 10). `rsh_jit_enable(threshold)` and
@@ -391,11 +405,13 @@ of calls.
   (`x[k]`) gets no specialized version.
 - The server never removes a module from `FirModules`. It also keeps every id that it gave to
   each client (`FirModules#claimId`).
-- Two clients share an object file only if they send byte-identical requests. The request has the
-  serialized closure with its environment: a closure in the global environment shares, but a
-  closure over a local environment shares only if the environment's data is equal. The recording
-  must also be equal. `JitTieringTest#sharedByProcesses` checks only a global closure without a
-  recording (there is no rcp on macOS).
+- Two clients share an object file or a response only if they send byte-identical requests. The
+  request has the serialized closure with its environment: a closure in the global environment
+  shares, but a closure over a local environment shares only if the environment's data is equal.
+  The recording must also be equal. Only a module without stubs shares its response; a module with
+  stubs runs the front end for each client. `JitTieringTest#sharedByProcesses` checks the
+  response with a module without stubs (no recording, as on macOS), and the object file with a
+  module with stubs (a recording).
 - An id is unique for a client only while the server runs. A client that keeps running while the
   server restarts can get an id again that names a module it already loaded.
 - A process that R forks (for example with `parallel::mclapply`) keeps the client id of its
