@@ -15,10 +15,12 @@ extern RCNTXT *R_GlobalContext;
 #include <grpcpp/client_context.h>
 #include <grpcpp/create_channel.h>
 #include <climits>
+#include <cstdio>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -52,6 +54,20 @@ enum TierRequest {
   // `TIER_OPTIMIZED` is set.
   TIER_LOADED = 3,
 };
+
+// Identifies this process to the server: a module id is unique only per client, and the server keeps
+// what each client has of a module apart.
+std::string const &client_id() {
+  static std::string const id = [] {
+    std::random_device random;
+    char hex[33];
+    for (int i = 0; i < 4; i++) {
+      snprintf(hex + 8 * i, 9, "%08x", random());
+    }
+    return std::string(hex);
+  }();
+  return id;
+}
 
 // A request for a stub's version (if `closure` is empty) or a closure's module. `module` and `id`
 // are copies, because the worker thread reads them, and the stub may be gone by then (its module
@@ -168,6 +184,7 @@ class FirStubClient {
         protocol::FirVersionRequest message;
         message.set_module(request.module);
         message.set_stub(request.id);
+        message.set_client(client_id());
         status = server->CompileFirVersion(&context, message, &answer.response);
       }
       answer.ok = status.ok();
@@ -437,6 +454,7 @@ void request_closure(SEXP fun, SEXP call, SEXP state, int calls_in_baseline) {
   message.set_name(name);
   message.set_threshold(Fir_jit_threshold);
   message.set_cc_opt(3);
+  message.set_client(client_id());
 
   SEXP recording = PROTECT(Fir_bc_baseline_recording(state, calls_in_baseline));
   if (recording != R_NilValue) {

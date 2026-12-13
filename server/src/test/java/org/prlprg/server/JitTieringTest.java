@@ -1,16 +1,19 @@
 package org.prlprg.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -173,8 +176,7 @@ class JitTieringTest {
   private static void assertChecked(String cases, String... keys) throws Exception {
     var server = FirTestServer.instance();
     var modules = server.firModules();
-    // Ids are sequential, so the modules the script makes are the ones between these two.
-    var firstId = Integer.parseInt(modules.freshId().substring(1)) + 1;
+    var before = Set.copyOf(modules.keys());
     try {
       var output = runR(CONNECTED_PRELUDE.formatted(server.port()) + cases);
       var reports = reports(output);
@@ -186,8 +188,7 @@ class JitTieringTest {
                 assertEquals("\"optimized\"", reports.get(key + "_tier"), key + ". " + msg);
               });
     } finally {
-      var endId = Integer.parseInt(modules.freshId().substring(1));
-      IntStream.range(firstId, endId).forEach(id -> modules.remove("m" + id));
+      newModules(modules, before).forEach(key -> modules.remove(key.client(), key.id()));
     }
   }
 
@@ -196,13 +197,12 @@ class JitTieringTest {
   void tiers(int threshold) throws Exception {
     var server = FirTestServer.instance();
     var modules = server.firModules();
-    // Ids are sequential, so the module the server makes for `f` is the next one.
-    var lastId = Integer.parseInt(modules.freshId().substring(1));
-    var moduleId = "m" + (lastId + 1);
+    var before = Set.copyOf(modules.keys());
 
     var output = runR(SCRIPT.formatted(threshold, server.port()));
     var reports = reports(output);
     var msg = "R output:\n" + output;
+    var made = newModules(modules, before);
 
     try {
       assertEquals("TRUE", reports.get("g_results"), msg);
@@ -227,16 +227,42 @@ class JitTieringTest {
       assertEquals(reports.get("original_string"), reports.get("f_string"), msg);
       assertEquals("\"optimized\"", reports.get("f_tier_end"), msg);
 
-      var entry = modules.get(moduleId);
-      assertNotNull(entry, "The server has no module " + moduleId + " for `f`. " + msg);
-      assertNull(modules.get("m" + (lastId + 2)), "The server made more than one module. " + msg);
+      assertEquals(
+          1, made.size(), "The server must make one module, for `f`: " + made + ". " + msg);
+      var key = made.getFirst();
+      assertFalse(key.client().isEmpty(), "The client must name itself");
+      var entry = Objects.requireNonNull(modules.get(key.client(), key.id()));
       synchronized (entry.session()) {
         var names =
             entry.session().module().localFunctions().stream().map(fn -> fn.name().name()).toList();
         assertTrue(names.contains("f"), "No function named `f` in the module: " + names);
       }
     } finally {
-      modules.remove(moduleId);
+      made.forEach(k -> modules.remove(k.client(), k.id()));
+    }
+  }
+
+  /// The modules registered since `before`.
+  private static List<FirModules.Key> newModules(FirModules modules, Set<FirModules.Key> before) {
+    return modules.keys().stream().filter(key -> !before.contains(key)).toList();
+  }
+
+  /// Two R processes that run the same script send the same closure, so their modules have the same
+  /// id (and the server compiles their C once).
+  @Test
+  void sharedByProcesses() throws Exception {
+    var server = FirTestServer.instance();
+    var modules = server.firModules();
+    var before = Set.copyOf(modules.keys());
+    runR(SCRIPT.formatted(3, server.port()));
+    runR(SCRIPT.formatted(3, server.port()));
+    var made = newModules(modules, before);
+    try {
+      assertEquals(2, made.size(), made::toString);
+      assertNotEquals(made.getFirst().client(), made.getLast().client());
+      assertEquals(made.getFirst().id(), made.getLast().id());
+    } finally {
+      made.forEach(k -> modules.remove(k.client(), k.id()));
     }
   }
 

@@ -1,17 +1,25 @@
 package org.prlprg.server;
 
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
+import com.google.common.cache.CacheStats;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.hash.HashCode;
+import com.google.common.hash.Hashing;
+import com.google.common.util.concurrent.UncheckedExecutionException;
 import com.google.protobuf.ByteString;
 import io.grpc.Status;
 import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jspecify.annotations.Nullable;
@@ -58,6 +66,22 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
   private final Map<Triple<Long, BcOptLevel, Integer>, NativeClosure> nativeCache =
       new ConcurrentHashMap<>();
 
+  /// Object files by the C they're compiled from, shared by all clients. Two clients that send the
+  /// same closure get the same C, since the module id is derived from the request
+  /// ([#moduleIdBase]) and the compiler is deterministic.
+  private final Cache<ObjectKey, byte[]> objects =
+      CacheBuilder.newBuilder()
+          .maximumWeight(OBJECT_CACHE_BYTES)
+          .weigher((ObjectKey _, byte[] code) -> code.length)
+          .recordStats()
+          .build();
+
+  private static final long OBJECT_CACHE_BYTES = 256L << 20;
+
+  /// What an object file is compiled from: the hash of the C, and the compiler options.
+  private record ObjectKey(
+      HashCode code, int ccOpt, RuntimeVariant variant, boolean versionStats) {}
+
   CompileService() {
     this(new FirModules());
   }
@@ -69,6 +93,11 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
   /// The FIŘ modules whose stubs' requests this serves.
   FirModules firModules() {
     return firModules;
+  }
+
+  /// The statistics of the object file cache.
+  CacheStats objectCacheStats() {
+    return objects.stats();
   }
 
   private static String genSymbol(Messages.Function function) {
@@ -217,11 +246,12 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
   public void compileFirVersion(
       Messages.FirVersionRequest request,
       StreamObserver<Messages.FirVersionResponse> responseObserver) {
-    var entry = firModules.get(request.getModule());
+    var entry = firModules.get(request.getClient(), request.getModule());
     if (entry == null) {
       responseObserver.onError(
           Status.NOT_FOUND
-              .withDescription("No FIR module registered as " + request.getModule())
+              .withDescription(
+                  "No FIR module registered as " + request.getModule() + " for this client")
               .asRuntimeException());
       return;
     }
@@ -310,17 +340,35 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     responseObserver.onCompleted();
   }
 
-  /// Compile `code` into an object file, and return its contents. The files are temporary.
+  /// Compile `code` into an object file, and return its contents, which may come from the cache.
   ///
   /// @param versionStats Whether to compile with `-DFIR_VERSION_STATS` (see [FirModules.Entry]).
-  private static byte[] compileObject(
+  private byte[] compileObject(
       CUnit code, String prefix, int ccOpt, RuntimeVariant variant, boolean versionStats)
+      throws Exception {
+    var text = code.toString();
+    var key =
+        new ObjectKey(
+            Hashing.sha256().hashString(text, StandardCharsets.UTF_8),
+            ccOpt,
+            variant,
+            versionStats);
+    try {
+      return objects.get(key, () -> compileObject(text, prefix, ccOpt, variant, versionStats));
+    } catch (ExecutionException | UncheckedExecutionException e) {
+      // Keep the C compiler's error text.
+      throw e.getCause() instanceof Exception cause ? cause : e;
+    }
+  }
+
+  private static byte[] compileObject(
+      String code, String prefix, int ccOpt, RuntimeVariant variant, boolean versionStats)
       throws IOException, InterruptedException, CCompilationException {
     var inputFile = Files.createTempFile(prefix, ".c");
     try {
       var outputFile = Files.createTempFile(prefix, ".o");
       try {
-        code.writeTo(inputFile);
+        Files.writeString(inputFile, code);
         var builder = RshCompiler.getInstance(ccOpt, variant).createBuilder(inputFile, outputFile);
         if (versionStats) {
           builder.flag("-DFIR_VERSION_STATS");
@@ -333,6 +381,25 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     } finally {
       Files.deleteIfExists(inputFile);
     }
+  }
+
+  /// The id of the module for `request`, before [FirModules#claimId] makes it unique for the
+  /// client: a hash of the fields that the module's code depends on.
+  private static String moduleIdBase(Messages.FirClosureRequest request) {
+    var hasher = Hashing.sha256().newHasher();
+    for (var bytes :
+        List.of(
+            request.getClosure(),
+            request.getRecording(),
+            ByteString.copyFromUtf8(request.getName()))) {
+      hasher.putInt(bytes.size()).putBytes(bytes.asReadOnlyByteBuffer());
+    }
+    hasher
+        .putBoolean(request.hasRecording())
+        .putInt(request.getThreshold())
+        .putInt(request.getCcOpt());
+    // Not `m`, which starts the ids of `FirModules#freshId`.
+    return "h" + hasher.hash().toString().substring(0, 16);
   }
 
   private Messages.FirClosureResponse compileFirClosure(Messages.FirClosureRequest request)
@@ -372,7 +439,7 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
 
     var fir2cSession =
         new Fir2CSession(
-            firModules.freshId(),
+            firModules.claimId(request.getClient(), moduleIdBase(request)),
             module,
             rSession,
             bytecodes,
@@ -386,7 +453,7 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
         compileObject(
             compiled.code(), "fir_closure", request.getCcOpt(), RuntimeVariant.FIR2C, false);
 
-    firModules.register(fir2cSession, request.getCcOpt(), false);
+    firModules.register(request.getClient(), fir2cSession, request.getCcOpt(), false);
     return Messages.FirClosureResponse.newBuilder()
         .setModule(fir2cSession.id())
         .setCode(ByteString.copyFrom(code))

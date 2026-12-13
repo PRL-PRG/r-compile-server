@@ -14,6 +14,7 @@ import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.inprocess.InProcessServerBuilder;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Callable;
@@ -61,6 +62,7 @@ public class ServerTests {
   private CompileServiceGrpc.@Nullable CompileServiceBlockingStub blockingStub;
 
   private final FirModules firModules = new FirModules();
+  private final CompileService service = new CompileService(firModules);
 
   @BeforeEach
   public void setupServer() throws IOException {
@@ -68,7 +70,7 @@ public class ServerTests {
     server =
         InProcessServerBuilder.forName(serverName)
             .directExecutor()
-            .addService(new CompileService(firModules))
+            .addService(service)
             .build()
             .start();
 
@@ -226,38 +228,32 @@ public class ServerTests {
   @Test
   void testCompileConcurrently() throws Exception {
     assert blockingStub != null;
-    try (var pool = Executors.newFixedThreadPool(8)) {
-      var responses =
-          pool
-              .invokeAll(
-                  IntStream.range(0, 16)
-                      .<Callable<Messages.CompileResponse>>mapToObj(
-                          i ->
-                              () ->
-                                  blockingStub.compile(
-                                      compileRequest(
-                                          100 + i % 4,
-                                          closureBody("x" + i % 4),
-                                          i % 2 == 0
-                                              ? Messages.Tier.BASELINE
-                                              : Messages.Tier.OPTIMIZED)))
-                      .toList())
-              .stream()
-              .map(
-                  future -> {
-                    try {
-                      return future.get();
-                    } catch (Exception e) {
-                      throw new AssertionError(e);
-                    }
-                  })
-              .toList();
-      for (var i = 0; i < responses.size(); i++) {
-        assertFalse(responses.get(i).getCode().isEmpty(), "response " + i);
-        if (i % 2 == 0) {
-          assertEquals(responses.get(i % 8).getCode(), responses.get(i).getCode(), "response " + i);
-        }
+    var responses =
+        concurrently(
+            IntStream.range(0, 16)
+                .<Callable<Messages.CompileResponse>>mapToObj(
+                    i ->
+                        () ->
+                            blockingStub.compile(
+                                compileRequest(
+                                    100 + i % 4,
+                                    closureBody("x" + i % 4),
+                                    i % 2 == 0 ? Messages.Tier.BASELINE : Messages.Tier.OPTIMIZED)))
+                .toList());
+    for (var i = 0; i < responses.size(); i++) {
+      assertFalse(responses.get(i).getCode().isEmpty(), "response " + i);
+      assertEquals(responses.get(i % 8).getCode(), responses.get(i).getCode(), "response " + i);
+    }
+  }
+
+  /// Run `tasks` on as many threads, and return their results.
+  private static <T> List<T> concurrently(List<Callable<T>> tasks) throws Exception {
+    try (var pool = Executors.newFixedThreadPool(tasks.size())) {
+      var results = new ArrayList<T>();
+      for (var future : pool.invokeAll(tasks)) {
+        results.add(future.get());
       }
+      return results;
     }
   }
 
@@ -315,13 +311,18 @@ public class ServerTests {
             GNUR.instance().getSession(),
             null,
             ImmutableSet.of(Option.COMPILE_REFERENCED_FUNCTIONS));
-    firModules.register(session, 0, false);
+    firModules.register("", session, 0, false);
     Fir2CCompiler.compile(
         session, Objects.requireNonNull(module.localFunction(Variable.named("main"))));
     assertEquals(1, session.stubs().size());
 
+    // A module registered without a client is visible to every client.
     var request =
-        Messages.FirVersionRequest.newBuilder().setModule(session.id()).setStub(0).build();
+        Messages.FirVersionRequest.newBuilder()
+            .setClient("someone")
+            .setModule(session.id())
+            .setStub(0)
+            .build();
     var redundant = blockingStub.compileFirVersion(request);
     var copy = session.stubs().getFirst();
     assertTrue(copy.isEvaluated());
@@ -364,60 +365,9 @@ public class ServerTests {
     resources.register(channel, Duration.ofSeconds(3));
     assert blockingStub != null;
 
-    var R = GNUR.instance();
-    var source = (CloSXP) R.eval("function(x) x + 1");
-    var bc =
-        new BCCompiler(source, R.getSession())
-            .compile()
-            .orElseThrow(() -> new AssertionError("example didn't compile"));
-    var closure = SEXPs.closure(source.parameters(), SEXPs.bcode(bc), source.env());
-
-    // The offset the JIT records `x`'s `GETVAR` under, from a throwaway compile of the closure.
-    var bytecodes = new ModuleBcOriginMap();
-    var throwaway = new Module();
-    var baseline =
-        BC2FirClosureCompiler.compile(R.getSession(), throwaway, "addOne", closure, bytecodes)
-            .baseline();
-    var offsets =
-        BcRecordingFeedback.feedbackOffsets(
-            baseline, Objects.requireNonNull(bytecodes.get("addOne")));
-    assertEquals(1, offsets.size(), "only `x`'s `GETVAR` is recorded: " + offsets);
-    var offset = offsets.firstEntry().getKey();
-    var register = offsets.firstEntry().getValue();
-
-    // `x` was a real scalar in all 10 calls.
-    var recording =
-        recording(
-            10,
-            group(List.of(), List.of(), List.of(), "taken", "not_taken"),
-            group(List.of(offset), List.of(10), List.of(1 << 28), "counters", "types"),
-            SEXPs.vec(SEXPs.integer(), SEXPs.integer(), SEXPs.vec())
-                .withNames(List.of("bcids", "counters", "callees")));
-    var feedbackText =
-        BcRecordingFeedback.print(
-            throwaway, bytecodes, List.of(new BcRecordingFeedback.Recording("addOne", recording)));
-    assertEquals(
-        """
-        feedback {
-          addOne< %s > = 10x
-          [
-            reg %s :v1(R) (10x)
-            reg x :v1(R)[v1(R) 10x] (10x)
-          ]
-        }"""
-            .formatted(Printer.toString(baseline.signature()), register),
-        feedbackText);
-
-    var response =
-        blockingStub.compileFirClosure(
-            Messages.FirClosureRequest.newBuilder()
-                .setClosure(RDSWriter.writeByteString(closure))
-                .setName("addOne")
-                .setRecording(RDSWriter.writeByteString(recording))
-                .setThreshold(3)
-                .setCcOpt(0)
-                .build());
-    var entry = Objects.requireNonNull(firModules.get(response.getModule()), "module registered");
+    var response = blockingStub.compileFirClosure(addOneRequest());
+    var entry =
+        Objects.requireNonNull(firModules.get("", response.getModule()), "module registered");
     assertFalse(response.getCode().isEmpty(), "an object file");
     assertEquals("Fir_" + response.getModule() + "_fun_init_addOne", response.getInit());
     assertEquals("Fir_" + response.getModule() + "_fun_from_r_addOne", response.getFromR());
@@ -470,6 +420,127 @@ public class ServerTests {
         Messages.FirVersionRequest.newBuilder().setModule(session.id()).setStub(0).build());
     assertTrue(specialized.isEvaluated());
     assertNoEvaluatedAssume(function);
+  }
+
+  /// The request of a client's JIT for `addOne <- function(x) x + 1`, whose `x` was a real scalar
+  /// in all 10 recorded calls.
+  private static Messages.FirClosureRequest addOneRequest() throws IOException {
+    var R = GNUR.instance();
+    var source = (CloSXP) R.eval("function(x) x + 1");
+    var bc =
+        new BCCompiler(source, R.getSession())
+            .compile()
+            .orElseThrow(() -> new AssertionError("example didn't compile"));
+    var closure = SEXPs.closure(source.parameters(), SEXPs.bcode(bc), source.env());
+
+    // The offset the JIT records `x`'s `GETVAR` under, from a throwaway compile of the closure.
+    var bytecodes = new ModuleBcOriginMap();
+    var throwaway = new Module();
+    var baseline =
+        BC2FirClosureCompiler.compile(R.getSession(), throwaway, "addOne", closure, bytecodes)
+            .baseline();
+    var offsets =
+        BcRecordingFeedback.feedbackOffsets(
+            baseline, Objects.requireNonNull(bytecodes.get("addOne")));
+    assertEquals(1, offsets.size(), "only `x`'s `GETVAR` is recorded: " + offsets);
+    var offset = offsets.firstEntry().getKey();
+    var register = offsets.firstEntry().getValue();
+
+    // `x` was a real scalar in all 10 calls.
+    var recording =
+        recording(
+            10,
+            group(List.of(), List.of(), List.of(), "taken", "not_taken"),
+            group(List.of(offset), List.of(10), List.of(1 << 28), "counters", "types"),
+            SEXPs.vec(SEXPs.integer(), SEXPs.integer(), SEXPs.vec())
+                .withNames(List.of("bcids", "counters", "callees")));
+    var feedbackText =
+        BcRecordingFeedback.print(
+            throwaway, bytecodes, List.of(new BcRecordingFeedback.Recording("addOne", recording)));
+    assertEquals(
+        """
+        feedback {
+          addOne< %s > = 10x
+          [
+            reg %s :v1(R) (10x)
+            reg x :v1(R)[v1(R) 10x] (10x)
+          ]
+        }"""
+            .formatted(Printer.toString(baseline.signature()), register),
+        feedbackText);
+
+    return Messages.FirClosureRequest.newBuilder()
+        .setClosure(RDSWriter.writeByteString(closure))
+        .setName("addOne")
+        .setRecording(RDSWriter.writeByteString(recording))
+        .setThreshold(3)
+        .setCcOpt(0)
+        .build();
+  }
+
+  /// Two clients that send the same closure at the same time get the same module id, and one C
+  /// compile. Each has its own session, which its stub requests evaluate.
+  @Test
+  void testCompileFirClosureSharedByClients() throws Exception {
+    assert blockingStub != null;
+    var request = addOneRequest();
+    var before = service.objectCacheStats();
+    var clients = List.of("a", "b");
+    var responses =
+        concurrently(
+            clients.stream()
+                .<Callable<Messages.FirClosureResponse>>map(
+                    client ->
+                        () ->
+                            blockingStub.compileFirClosure(
+                                request.toBuilder().setClient(client).build()))
+                .toList());
+    var module = responses.getFirst().getModule();
+    assertEquals(module, responses.getLast().getModule());
+    assertEquals(responses.getFirst().getCode(), responses.getLast().getCode());
+    var stats = service.objectCacheStats().minus(before);
+    assertEquals(2, stats.requestCount(), stats::toString);
+    assertEquals(1, stats.loadCount(), stats::toString);
+
+    var sessions =
+        clients.stream()
+            .map(client -> Objects.requireNonNull(firModules.get(client, module)).session())
+            .toList();
+    assertNotSame(sessions.getFirst(), sessions.getLast());
+    for (var i = 0; i < clients.size(); i++) {
+      assertFalse(sessions.get(i).stubs().getFirst().isEvaluated());
+      var version =
+          blockingStub.compileFirVersion(
+              Messages.FirVersionRequest.newBuilder()
+                  .setClient(clients.get(i))
+                  .setModule(module)
+                  .setStub(0)
+                  .build());
+      assertTrue(version.hasCode());
+      assertTrue(sessions.get(i).stubs().getFirst().isEvaluated());
+    }
+
+    var unknown =
+        assertThrows(
+            StatusRuntimeException.class,
+            () ->
+                blockingStub.compileFirVersion(
+                    Messages.FirVersionRequest.newBuilder()
+                        .setClient("c")
+                        .setModule(module)
+                        .setStub(0)
+                        .build()));
+    assertEquals(Status.Code.NOT_FOUND, unknown.getStatus().getCode());
+  }
+
+  /// A client that sends the same closure again gets a new module: it already has the first.
+  @Test
+  void testCompileFirClosureTwice() throws Exception {
+    assert blockingStub != null;
+    var request = addOneRequest().toBuilder().setClient("a").build();
+    var first = blockingStub.compileFirClosure(request).getModule();
+    var second = blockingStub.compileFirClosure(request).getModule();
+    assertEquals(first + "_1", second);
   }
 
   private static void assertNoEvaluatedAssume(Function function) {

@@ -67,11 +67,13 @@ message FirClosureRequest {
   optional bytes recording = 3;
   uint32 threshold = 4;// The client's call threshold: how many calls the recording has about
   uint32 cc_opt = 5;
+  // Identifies the client process, whose modules are its own. Empty for an anonymous client.
+  string client = 6;
 }
 
 // The module's first piece: the closure's function, with its specialized versions as stubs.
 message FirClosureResponse {
-  string module = 1;// The module's name, which its stubs' requests use
+  string module = 1;// The module's name, which its stubs' requests use (unique for the client)
   bytes code = 2;// An object file
   bytes constants = 3;// The (serialized) constant pool to call `init` with
   string init = 4;// The function in `code` to call once it's loaded
@@ -83,6 +85,7 @@ message FirClosureResponse {
 message FirVersionRequest {
   string module = 1;// The module the stub is in, as named by the server in the stub
   uint32 stub = 2;// Which of the module's stubs this is
+  string client = 3;// As in `FirClosureRequest`
 }
 
 // What to load to replace the stub. Besides the requested version, it may replace other stubs and
