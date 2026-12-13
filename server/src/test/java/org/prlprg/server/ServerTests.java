@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.asarkar.grpc.test.GrpcCleanupExtension;
 import com.asarkar.grpc.test.Resources;
 import com.google.common.collect.ImmutableSet;
+import com.google.protobuf.ByteString;
 import io.grpc.ManagedChannel;
 import io.grpc.Server;
 import io.grpc.Status;
@@ -15,6 +16,9 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -169,7 +173,92 @@ public class ServerTests {
           assert blockingStub != null;
           response[0] = blockingStub.compile(compileRequest);
         });
-    assertNotNull(response[0].getCode());
+    assertFalse(response[0].getCode().isEmpty());
+  }
+
+  private static Messages.CompileRequest compileRequest(
+      long hash, ByteString body, Messages.Tier tier) {
+    return Messages.CompileRequest.newBuilder()
+        .setFunction(Messages.Function.newBuilder().setName("f").setHash(hash).setBody(body))
+        .setTier(tier)
+        .build();
+  }
+
+  private static ByteString closureBody(String parameter) throws IOException {
+    return RDSWriter.writeByteString(
+        SEXPs.closure(
+            SEXPs.list(new TaggedElem(parameter, SEXPs.symbol(parameter))),
+            SEXPs.symbol(parameter),
+            SEXPs.EMPTY_ENV));
+  }
+
+  /// An `OPTIMIZED` request compiles the bytecode a `BASELINE` request for the same hash cached,
+  /// without compiling the body again (here it can't: it's not a closure).
+  @Test
+  void testCompileOptimizedReusesBaseline() throws IOException {
+    assert blockingStub != null;
+    var baseline =
+        blockingStub.compile(compileRequest(42, closureBody("x"), Messages.Tier.BASELINE));
+    assertFalse(baseline.getCode().isEmpty());
+
+    var notAClosure = RDSWriter.writeByteString(SEXPs.integer(1));
+    var optimized = blockingStub.compile(compileRequest(42, notAClosure, Messages.Tier.OPTIMIZED));
+    assertFalse(optimized.getCode().isEmpty());
+    assertTrue(optimized.hasConstants());
+
+    var error =
+        assertThrows(
+            StatusRuntimeException.class,
+            () -> blockingStub.compile(compileRequest(43, notAClosure, Messages.Tier.OPTIMIZED)));
+    assertEquals(Status.Code.INTERNAL, error.getStatus().getCode());
+    var noBody =
+        assertThrows(
+            StatusRuntimeException.class,
+            () ->
+                blockingStub.compile(
+                    Messages.CompileRequest.newBuilder()
+                        .setFunction(Messages.Function.newBuilder().setName("f"))
+                        .build()));
+    assertEquals(Status.Code.INVALID_ARGUMENT, noBody.getStatus().getCode());
+  }
+
+  /// Clients send `Compile` requests concurrently, for the same functions and for different ones.
+  @Test
+  void testCompileConcurrently() throws Exception {
+    assert blockingStub != null;
+    try (var pool = Executors.newFixedThreadPool(8)) {
+      var responses =
+          pool
+              .invokeAll(
+                  IntStream.range(0, 16)
+                      .<Callable<Messages.CompileResponse>>mapToObj(
+                          i ->
+                              () ->
+                                  blockingStub.compile(
+                                      compileRequest(
+                                          100 + i % 4,
+                                          closureBody("x" + i % 4),
+                                          i % 2 == 0
+                                              ? Messages.Tier.BASELINE
+                                              : Messages.Tier.OPTIMIZED)))
+                      .toList())
+              .stream()
+              .map(
+                  future -> {
+                    try {
+                      return future.get();
+                    } catch (Exception e) {
+                      throw new AssertionError(e);
+                    }
+                  })
+              .toList();
+      for (var i = 0; i < responses.size(); i++) {
+        assertFalse(responses.get(i).getCode().isEmpty(), "response " + i);
+        if (i % 2 == 0) {
+          assertEquals(responses.get(i % 8).getCode(), responses.get(i).getCode(), "response " + i);
+        }
+      }
+    }
   }
 
   /// A stub's request for its version (see `server/doc/lazy-versions.md`).

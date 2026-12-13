@@ -8,9 +8,10 @@ import io.grpc.stub.StreamObserver;
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jspecify.annotations.Nullable;
@@ -37,7 +38,6 @@ import org.prlprg.service.RshCompiler;
 import org.prlprg.service.RshCompiler.RuntimeVariant;
 import org.prlprg.session.GNURSession;
 import org.prlprg.sexp.CloSXP;
-import org.prlprg.sexp.SEXP;
 import org.prlprg.sexp.SEXPs;
 import org.prlprg.sexp.VecSXP;
 import org.prlprg.util.Pair;
@@ -51,14 +51,12 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
 
   private final FirModules firModules;
 
-  // Cache for byte-code, only for functions. We keep the already serialized code in the cache
-  // not the Bc (or BcCodeSXP)
-  // Key is (hash, optimisationLevel)
-  private final HashMap<Pair<Long, BcOptLevel>, Pair<Bc, ByteString>> bcCache = new HashMap<>();
-  // Cache for native code.
-  // Key is (hash, bcOpt, ccOpt)
-  private final HashMap<Triple<Long, BcOptLevel, Integer>, NativeClosure> nativeCache =
-      new HashMap<>();
+  // Caches of the `Compile` RPC, shared by all clients. The bytecode cache keeps its serialization
+  // too. Keys are (hash, bcOpt) and (hash, bcOpt, ccOpt).
+  private final Map<Pair<Long, BcOptLevel>, Pair<Bc, ByteString>> bcCache =
+      new ConcurrentHashMap<>();
+  private final Map<Triple<Long, BcOptLevel, Integer>, NativeClosure> nativeCache =
+      new ConcurrentHashMap<>();
 
   CompileService() {
     this(new FirModules());
@@ -120,143 +118,95 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
       logger.info("This closure will not be cached and no lookups in the cache will be performed.");
     }
 
-    // Compile the code and build response
-    Messages.CompileResponse.Builder response = Messages.CompileResponse.newBuilder();
-    response.setTier(tier);
-    response.setHash(function.getHash());
-
-    // Cache requests
-    @Nullable NativeClosure ccCached = null;
-    @Nullable Pair<Bc, ByteString> bcCached = null;
-    @Nullable Bc bc = null;
-    var nativeKey = Triple.of(function.getHash(), bcOpt, ccOpt);
-    var bcKey = Pair.of(function.getHash(), bcOpt);
-
-    if (!request.getNoCache()) {
-      if (tier.equals(Messages.Tier.OPTIMIZED)) {
-        ccCached = nativeCache.get(nativeKey);
-        if (ccCached != null) {
-          logger.info("Found " + function.getName() + " in native cache. No recompilation.");
-          response.setCode(ccCached.code());
-          response.setConstants(ccCached.constantPool());
-        }
-      }
-
-      // We also have a look whether we have a cached bytecode for the native compilation
-
-      if (tier.equals((Messages.Tier.BASELINE)) || ccCached == null) {
-        bcCached = bcCache.get(bcKey);
-        if (bcCached != null) {
-          logger.info("Found " + function.getName() + " in bytecode cache. No recompilation.");
-          response.setCode(bcCached.second());
-        }
-      }
-    }
-
-    // If we found something in the bc cache but not native, we compile to native
-    // If we found something in the native cache, we just go finish the response
-    // If nothing was found in the cache, we compile the function to bytecode, then to native
-
-    // Compile the body if we have it
     if (!function.hasBody()) {
-      logger.info(
-          "No body sent with the request for function " + function.getName() + ". Cannot compile.");
+      // TODO: send a request to the client to get the body
       responseObserver.onError(
           Status.INVALID_ARGUMENT
               .withDescription("No body sent with the request for function " + function.getName())
               .asRuntimeException());
-      // TODO: send a request to the client to get the body
-    } else {
-      if ((tier.equals(Messages.Tier.BASELINE) && bcCached == null)
-          || (tier.equals(Messages.Tier.OPTIMIZED) && ccCached == null)) {
-        logger.info(
-            "Compile function "
-                + function.getName()
-                + " to bytecode with optimisation level "
-                + bcOpt
-                + ": not found in cache.");
-        try {
-          var bcRes = compileBcClosure(function.getBody(), bcOpt);
-          ByteString serializedBc = null;
-          if (bcRes.isEmpty()) {
-            logger.warning(
-                "Empty bytecode for function "
-                    + function.getName()
-                    + ". Not caching and returning the original body.");
-            // We will keep the code field empty
-          } else {
-            bc = bcRes.get();
-            if (!request.getNoCache()) { // We do not cache if the client does not want to
-              serializedBc = RDSWriter.writeByteString(SEXPs.bcode(bc));
-              response.setCode(serializedBc);
-              bcCached = Pair.of(bc, serializedBc); // potentially used for the native
-              // compilation also
-              // Add it to the cache
-              bcCache.put(bcKey, bcCached);
-            }
-          }
-        } catch (Exception e) {
-          // See
-          // https://github.com/grpc/grpc-java/blob/master/examples/src/main/java/io/grpc/examples/errorhandling/DetailErrorSample.java
-          // We could have more details using that:
-          // https://github.com/grpc/grpc-java/blob/master/examples/src/main/java/io/grpc/examples/errordetails/ErrorDetailsExample.java
-          responseObserver.onError(
-              Status.INTERNAL
-                  .withDescription(
-                      "Cannot bytecode compile function "
-                          + function.getName()
-                          + " ; "
-                          + e.getMessage())
-                  .asRuntimeException());
-        }
-      }
-      if (tier.equals(Messages.Tier.OPTIMIZED) && ccCached == null) { // OPTIMIZED tier => native
-        logger.info(
-            "Compile function "
-                + function.getName()
-                + " with optimisation level "
-                + bcOpt
-                + " and native level "
-                + ccOpt
-                + ": not found in cache.");
-        // At this point, we have already the bytecode, whether we got it from the cache or we
-        // compiled it
-        try {
-          assert bc != null;
-          // Name should be fully decided by the client?
-          var name = genSymbol(function);
-          var module = BC2CCompiler.compile(bc, name, false);
-          var res = compileObject(module.code(), "bc2c", ccOpt, RuntimeVariant.DIRECT_BC2C, false);
-          var serializedConstantPool = RDSWriter.writeByteString(module.constantPool());
-
-          ccCached = new NativeClosure(ByteString.copyFrom(res), name, serializedConstantPool);
-
-          if (!request.getNoCache()) {
-            nativeCache.put(nativeKey, ccCached);
-          }
-          response.setCode(ccCached.code());
-          response.setConstants(ccCached.constantPool());
-        } catch (Exception e) {
-          var msg = e.getMessage();
-          responseObserver.onError(
-              Status.INTERNAL
-                  .withDescription(
-                      "Cannot native compile function "
-                          + function.getName()
-                          + " ; "
-                          // we truncate the message, as it can get quite big with compilation
-                          // errors, and anyway, gRPC has a max header size of 8KB
-                          + msg.substring(0, Math.min(msg.length(), 7000)))
-                  .asRuntimeException());
-        }
-      }
+      return;
     }
 
-    // Send the response
-    var res = response.build();
-    responseObserver.onNext(res);
-    logger.info("Response size : " + res.getSerializedSize());
+    Messages.CompileResponse response;
+    try {
+      response = compile(function, tier, bcOpt, ccOpt, !request.getNoCache());
+    } catch (Exception e) {
+      logger.log(Level.WARNING, "Failed to compile function " + function.getName(), e);
+      var msg = String.valueOf(e.getMessage());
+      responseObserver.onError(
+          Status.INTERNAL
+              .withDescription(
+                  "Cannot compile function "
+                      + function.getName()
+                      + " at tier "
+                      + tier
+                      + "; "
+                      // gRPC has a max header size of 8KB
+                      + msg.substring(0, Math.min(msg.length(), 7000)))
+              .asRuntimeException());
+      return;
+    }
+
+    responseObserver.onNext(response);
+    logger.info("Response size : " + response.getSerializedSize());
     responseObserver.onCompleted();
+  }
+
+  /// Compile `function` to bytecode (`BASELINE`) or to native code (`OPTIMIZED`), from the caches
+  /// if `useCache`.
+  private Messages.CompileResponse compile(
+      Messages.Function function, Messages.Tier tier, BcOptLevel bcOpt, int ccOpt, boolean useCache)
+      throws Exception {
+    var response = Messages.CompileResponse.newBuilder().setTier(tier).setHash(function.getHash());
+    if (tier != Messages.Tier.OPTIMIZED) {
+      var bc = bytecode(function, bcOpt, useCache);
+      // Without bytecode, the code field stays empty.
+      return bc == null ? response.build() : response.setCode(bc.second()).build();
+    }
+
+    var nativeKey = Triple.of(function.getHash(), bcOpt, ccOpt);
+    var cached = useCache ? nativeCache.get(nativeKey) : null;
+    if (cached == null) {
+      var bc = bytecode(function, bcOpt, useCache);
+      if (bc == null) {
+        throw new IllegalArgumentException("The function has no bytecode to compile");
+      }
+      // Name should be fully decided by the client?
+      var name = genSymbol(function);
+      var module = BC2CCompiler.compile(bc.first(), name, false);
+      var code = compileObject(module.code(), "bc2c", ccOpt, RuntimeVariant.DIRECT_BC2C, false);
+      cached =
+          new NativeClosure(
+              ByteString.copyFrom(code), name, RDSWriter.writeByteString(module.constantPool()));
+      if (useCache) {
+        nativeCache.put(nativeKey, cached);
+      }
+    } else {
+      logger.info("Found " + function.getName() + " in native cache. No recompilation.");
+    }
+    return response.setCode(cached.code()).setConstants(cached.constantPool()).build();
+  }
+
+  /// `function`'s bytecode and its serialization, from the cache if `useCache`, or `null` if it
+  /// has none.
+  private @Nullable Pair<Bc, ByteString> bytecode(
+      Messages.Function function, BcOptLevel bcOpt, boolean useCache) throws IOException {
+    var key = Pair.of(function.getHash(), bcOpt);
+    var cached = useCache ? bcCache.get(key) : null;
+    if (cached != null) {
+      logger.info("Found " + function.getName() + " in bytecode cache. No recompilation.");
+      return cached;
+    }
+    var bc = compileBcClosure(function.getBody(), bcOpt);
+    if (bc.isEmpty()) {
+      logger.warning("Empty bytecode for function " + function.getName() + ". Not caching.");
+      return null;
+    }
+    cached = Pair.of(bc.get(), RDSWriter.writeByteString(SEXPs.bcode(bc.get())));
+    if (useCache) {
+      bcCache.put(key, cached);
+    }
+    return cached;
   }
 
   /// Compile the version a stub stands for (see `server/doc/lazy-versions.md`).
@@ -467,8 +417,16 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     logger.info("Received package hashes: " + packages);
 
     // TODO: Lookup to see if we have this version of R installed or not.
+    // The server has one R installation, which every client shares, so the version is only a label
+    // (the base namespace's version, which R ignores when it reads a namespace).
+    var version = convertVersion(RVersion);
     synchronized (this) {
-      session = newSession(convertVersion(RVersion));
+      if (session == null) {
+        session = newSession(version);
+      } else if (!session.rVersion().equals(version)) {
+        logger.warning(
+            "A client has R " + version + ", but the session is for R " + session.rVersion());
+      }
     }
 
     // TODO: Look into our cache if we have the packages.
@@ -500,7 +458,7 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     responseObserver.onCompleted();
   }
 
-  /// The R session, which [#init] creates, or one for the latest R version if it didn't run.
+  /// The R session, which the first [#init] creates, or one for the latest R version if none ran.
   private synchronized GNURSession session() {
     if (session == null) {
       session = newSession(RVersion.LATEST_AWARE);
@@ -523,19 +481,13 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     return new RVersion(version.getMajor(), version.getMinor(), version.getPatch());
   }
 
-  private Optional<Bc> compileBcClosure(ByteString body, BcOptLevel optimizationLevel) {
-    SEXP closure = null;
-    try {
-      closure = RDSReader.readByteString(session(), body);
-    } catch (IOException e) {
-      throw new RuntimeException(e);
+  private Optional<Bc> compileBcClosure(ByteString body, BcOptLevel optimizationLevel)
+      throws IOException {
+    if (!(RDSReader.readByteString(session(), body) instanceof CloSXP closure)) {
+      throw new IllegalArgumentException("Not a closure");
     }
-    if (closure instanceof CloSXP c) {
-      BCCompiler compiler = new BCCompiler(c, session());
-      compiler.setOptimizationLevel(optimizationLevel);
-      return compiler.compile();
-    } else {
-      throw new RuntimeException("Not a closure");
-    }
+    var compiler = new BCCompiler(closure, session());
+    compiler.setOptimizationLevel(optimizationLevel);
+    return compiler.compile();
   }
 }
