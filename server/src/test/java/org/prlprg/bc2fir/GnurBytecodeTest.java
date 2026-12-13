@@ -43,7 +43,9 @@ class GnurBytecodeTest {
         "function(n) { for (i in n) { if (i) { n <- 2; break }; n <- 1 }; n }",
         "function(n) { for (i in n) { if (i) next; n <- 1 }; n }",
         "function(n) { if (n) return(n); n <- 1; n }",
-        "function(n) { while (TRUE) { n <- 1; break }; n }"
+        "function(n) { while (TRUE) { n <- 1; break }; n }",
+        "function(n) { y <- c(1, return(2)); y }",
+        "function(n) { y <- 1 + return(2); y }"
       })
   void codeAfterJump(@Language("R") String source) {
     var r = GNUR.instance();

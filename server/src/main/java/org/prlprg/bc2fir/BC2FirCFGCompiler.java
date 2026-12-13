@@ -356,6 +356,7 @@ public final class BC2FirCFGCompiler {
 
         addBcInstrIrInstrs(code.get(bcPos));
       }
+      assertStacksAreEmpty();
     } catch (Throwable e) {
       // If we get a real error, we still want position information when this gets printed.
       throw switch (e) {
@@ -443,10 +444,9 @@ public final class BC2FirCFGCompiler {
   private void addBcInstrIrInstrs(BcInstr instr) {
     switch (instr) {
       case BcInstr.Return() -> {
+        // A `return` in a call's arguments or an operand leaves the rest of the stacks, which
+        // GNU-R discards.
         var retVal = pop();
-        if (!isDead) {
-          assertStackForReturn();
-        }
 
         if (returnSetsVisible(retVal)) {
           insert(intrinsic("setVisible"));
@@ -1798,20 +1798,7 @@ public final class BC2FirCFGCompiler {
   //   (specifically, that data is what's "pushed", when the future instructions use the data it's
   //   read, and when the data no longer affects further future instructions it's popped).
 
-  /// Assert that all stacks are empty, unless in a loop.
-  ///
-  /// If we return in a loop, the loop stack won't be empty. Additionally, if we return in a for
-  /// loop, the node stack will contain the loop index.
-  ///
-  /// Otherwise, the bytecode compiler pops everything before returning, so the stack should be
-  /// empty. And especially so when we implicitly return at the end of a function.
-  private void assertStackForReturn() {
-    if (loopStack.isEmpty()) {
-      assertStacksAreEmpty();
-    }
-  }
-
-  /// Assert that all stacks are empty, for when the function has ended.
+  /// Assert that all stacks are empty, for when the bytecode has ended.
   private void assertStacksAreEmpty() {
     require(
         stack.isEmpty(),
