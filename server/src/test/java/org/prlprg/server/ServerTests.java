@@ -541,15 +541,15 @@ public class ServerTests {
   @Test
   void testCompileFirClosureIndependentOfEarlierCompiles() throws Exception {
     assert blockingStub != null;
-    var d = benchmarkRequest("bench_shootout_spectralnorm.R", "spectralnorm");
+    var d = benchmarkRequest("bench_shootout_spectralnorm.R", "spectralnorm", true);
     var first = blockingStub.compileFirClosure(d.toBuilder().setClient("x").build());
     var loads = service.objectCacheStats().loadCount();
 
     for (var other :
         List.of(
-            benchmarkRequest("bench_awf_mandelbrot.R", "mandelbrot"),
-            benchmarkRequest("bench_scalar_fib_rec.R", "run"),
-            benchmarkRequest("bench_shootout_nbody.R", "execute"))) {
+            benchmarkRequest("bench_awf_mandelbrot.R", "mandelbrot", true),
+            benchmarkRequest("bench_scalar_fib_rec.R", "run", true),
+            benchmarkRequest("bench_shootout_nbody.R", "execute", true))) {
       blockingStub.compileFirClosure(other.toBuilder().setClient(other.getName()).build());
     }
     assertTrue(service.objectCacheStats().loadCount() > loads);
@@ -562,10 +562,10 @@ public class ServerTests {
   }
 
   /// The request a client's JIT sends for the function `name` of a benchmark example: GNU-R's
-  /// bytecode, serialized by R like the client does, in the global environment, without a
-  /// recording.
-  private static Messages.FirClosureRequest benchmarkRequest(String example, String name)
-      throws IOException {
+  /// bytecode if `bytecode` (else an AST body, which the server compiles with [BCCompiler]),
+  /// serialized by R like the client does, in the global environment, without a recording.
+  private static Messages.FirClosureRequest benchmarkRequest(
+      String example, String name, boolean bytecode) throws IOException {
     var source = Files.readString(Path.of("src/test/resources/org/prlprg/examples/R/" + example));
     var definitions = source.substring(0, source.indexOf("#? benchmark:"));
     var closure =
@@ -575,11 +575,14 @@ public class ServerTests {
                     """
                     local({
                       %s
-                      f <- compiler::cmpfun(%s)
+                      f <- %s
+                      # `environment<-` drops the bytecode, so compile after it.
                       environment(f) <- globalenv()
+                      if (%3$s) f <- compiler::cmpfun(f)
+                      stopifnot((typeof(.Internal(bodyCode(f))) == "bytecode") == %3$s)
                       serialize(f, NULL, xdr = TRUE, version = 2)
                     })"""
-                        .formatted(definitions, name));
+                        .formatted(definitions, name, bytecode ? "TRUE" : "FALSE"));
     return Messages.FirClosureRequest.newBuilder()
         .setClosure(ByteString.copyFrom(closure.data()))
         .setName(name)
@@ -738,53 +741,25 @@ public class ServerTests {
     assert blockingStub != null;
     var response =
         blockingStub.compileFirClosure(
-            gnurBytecodeRequest("bench_shootout_fannkuchredux.R", "fannkuch"));
+            benchmarkRequest("bench_shootout_fannkuchredux.R", "fannkuch", true));
     assertFalse(response.getModule().isEmpty());
   }
 
-  /// [#benchmarkRequest], but with GNU-R's bytecode: `environment<-` drops a closure's bytecode,
-  /// so this compiles after it.
-  private static Messages.FirClosureRequest gnurBytecodeRequest(String example, String name)
-      throws IOException {
-    var source = Files.readString(Path.of("src/test/resources/org/prlprg/examples/R/" + example));
-    var definitions = source.substring(0, source.indexOf("#? benchmark:"));
-    var closure =
-        (RawSXP)
-            GNUR.instance()
-                .eval(
-                    """
-                    local({
-                      %s
-                      f <- %s
-                      environment(f) <- globalenv()
-                      f <- compiler::cmpfun(f)
-                      stopifnot(typeof(.Internal(bodyCode(f))) == "bytecode")
-                      serialize(f, NULL, xdr = TRUE, version = 2)
-                    })"""
-                        .formatted(definitions, name));
-    return Messages.FirClosureRequest.newBuilder()
-        .setClosure(ByteString.copyFrom(closure.data()))
-        .setName(name)
-        .setThreshold(10)
-        .setCcOpt(3)
-        .build();
-  }
-
-  /// [#benchmarkRequest]'s closure has no bytecode, so the server compiles it with [BCCompiler],
-  /// whose code after a `break` or `return` is the same as GNU-R's.
+  /// A closure without bytecode, which the server compiles with [BCCompiler], whose code after a
+  /// `break` or `return` is the same as GNU-R's.
   @Test
   void testCompileFirClosureJavaBytecodeAfterBreakAndReturn() throws Exception {
     assert blockingStub != null;
     for (var other :
         List.of(
-            benchmarkRequest("bench_awf_mandelbrot.R", "mandelbrot"),
-            benchmarkRequest("bench_scalar_fib_rec.R", "run"),
-            benchmarkRequest("bench_shootout_nbody.R", "execute"))) {
+            benchmarkRequest("bench_awf_mandelbrot.R", "mandelbrot", false),
+            benchmarkRequest("bench_scalar_fib_rec.R", "run", false),
+            benchmarkRequest("bench_shootout_nbody.R", "execute", false))) {
       blockingStub.compileFirClosure(other);
     }
     var response =
         blockingStub.compileFirClosure(
-            benchmarkRequest("bench_shootout_fannkuchredux.R", "fannkuch"));
+            benchmarkRequest("bench_shootout_fannkuchredux.R", "fannkuch", false));
     assertFalse(response.getModule().isEmpty());
   }
 }
