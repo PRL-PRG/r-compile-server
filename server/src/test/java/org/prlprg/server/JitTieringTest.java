@@ -263,16 +263,21 @@ class JitTieringTest {
     var modules = server.firModules();
     var before = Set.copyOf(modules.keys());
     var closures = server.closureCacheStats();
-    runR(SCRIPT.formatted(4, server.port()));
+    var firstOutput = runR(SCRIPT.formatted(4, server.port()));
     var first = newModules(modules, before);
     var firstClosures = server.closureCacheStats().minus(closures);
     var objects = server.objectCacheStats();
     closures = server.closureCacheStats();
-    runR(SCRIPT.formatted(4, server.port()));
+    var secondOutput = runR(SCRIPT.formatted(4, server.port()));
     var secondObjects = server.objectCacheStats().minus(objects);
     var secondClosures = server.closureCacheStats().minus(closures);
     var made = newModules(modules, before);
     try {
+      var firstReports = reports(firstOutput);
+      assertEquals("42", firstReports.get("f_eager"), firstOutput);
+      assertEquals("42", firstReports.get("f_promise"), firstOutput);
+      assertEquals("TRUE", firstReports.get("f_vector"), firstOutput);
+      assertEquals(firstReports, reports(secondOutput), secondOutput);
       assertEquals(1, firstClosures.loadCount(), firstClosures::toString);
       // Only a module with stubs is registered.
       if (first.isEmpty()) {
