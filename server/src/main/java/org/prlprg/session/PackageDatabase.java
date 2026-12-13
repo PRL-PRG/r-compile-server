@@ -45,12 +45,18 @@ public class PackageDatabase {
       }
       env = new UserEnvSXP();
       envs.put(name, env);
-      // An environment other than a special one (global, namespace, base...) is serialized as a
-      // list (see `makeLazyLoadDB`).
-      if (!(readObject(name, tmpEnvs) instanceof VecSXP v)) {
-        throw new IOException("Persistent environment " + name + " isn't serialized as a list");
+      try {
+        // An environment other than a special one (global, namespace, base...) is serialized as a
+        // list (see `makeLazyLoadDB`).
+        if (!(readObject(name, tmpEnvs) instanceof VecSXP v)) {
+          throw new IOException("Persistent environment " + name + " isn't serialized as a list");
+        }
+        fillEnv(env, v);
+      } catch (IOException | RuntimeException e) {
+        // A later reference must fail too, not get the empty environment.
+        envs.remove(name);
+        throw e;
       }
-      fillEnv(env, v);
       return env;
     }
   }

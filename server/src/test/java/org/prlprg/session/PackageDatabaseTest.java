@@ -44,4 +44,32 @@ class PackageDatabaseTest {
     assertSame(env, ((CloSXP) bindings.get("h")).env());
     assertInstanceOf(GlobalEnvSXP.class, env.parent());
   }
+
+  /// A cycle that is read through an outer environment, which an object reaches first.
+  @Test
+  void testCycleInsideOuterEnvironment() throws IOException {
+    var filebase = tempDir.resolve("pkg/R/pkg");
+    Files.createDirectories(filebase.getParent());
+    GNUR.instance()
+        .eval(
+            """
+            e <- new.env(parent = globalenv())
+            e$self <- e
+            e$g <- local(function() self, e)
+            outer <- new.env(parent = globalenv())
+            outer$inner <- e
+            from <- new.env()
+            from$k <- local(function() inner, outer)
+            tools:::makeLazyLoadDB(from, "%s")
+            NULL
+            """
+                .formatted(filebase));
+
+    var bindings = new PackageDatabase(new TestRSession(), tempDir, "pkg").getBindings();
+
+    var outer = (UserEnvSXP) ((CloSXP) bindings.get("k")).env();
+    var env = (UserEnvSXP) outer.getLocal("inner").orElseThrow();
+    assertSame(env, env.getLocal("self").orElseThrow());
+    assertSame(env, ((CloSXP) env.getLocal("g").orElseThrow()).env());
+  }
 }
