@@ -203,7 +203,11 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
       // Name should be fully decided by the client?
       var name = genSymbol(function);
       var module = BC2CCompiler.compile(bc.first(), name, false);
-      var code = compileObject(module.code(), "bc2c", ccOpt, RuntimeVariant.DIRECT_BC2C, false);
+      var code =
+          useCache
+              ? compileObject(module.code(), "bc2c", ccOpt, RuntimeVariant.DIRECT_BC2C, false)
+              : compileObject(
+                  module.code().toString(), "bc2c", ccOpt, RuntimeVariant.DIRECT_BC2C, false);
       cached =
           new NativeClosure(
               ByteString.copyFrom(code), name, RDSWriter.writeByteString(module.constantPool()));
@@ -514,6 +518,7 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     if (hashes.isEmpty()) {
       bcCache.clear();
       nativeCache.clear();
+      objects.invalidateAll();
     } else {
       for (var hash : hashes) {
         logger.info("Clearing cache entry for hash " + hash);

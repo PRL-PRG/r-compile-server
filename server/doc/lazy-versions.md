@@ -181,7 +181,8 @@ empty id is the anonymous client.
   the runtime variant and the stats flag. Concurrent misses for one key wait for one compile. The
   same id and a deterministic compiler give the same C text, so the second client gets the object
   file from the cache. A `CompileFirVersion` patch hits only if the client requested the same
-  stubs in the same order.
+  stubs in the same order. The bytecode-to-C `Compile` RPC uses the cache too, except with
+  `no_cache`. A `ClearCache` without hashes empties it.
 - The Java front end (BC→FIŘ, optimizations, FIŘ→C) runs again for each client, so each client
   gets its own correct session. Only byte-identical C text shares an object file, so a difference
   in the C causes a miss, not a wrong result. For warm benchmark closures at `-O3`, the front end
@@ -388,6 +389,13 @@ of calls.
   (`x[k]`) gets no specialized version.
 - The server never removes a module from `FirModules`. It also keeps every id that it gave to
   each client (`FirModules#claimId`).
+- Two clients share an object file only if they send byte-identical requests. The request has the
+  serialized closure with its environment: a closure in the global environment shares, but a
+  closure over a local environment shares only if the environment's data is equal. The recording
+  must also be equal. `JitTieringTest#sharedByProcesses` checks only a global closure without a
+  recording (there is no rcp on macOS).
+- An id is unique for a client only while the server runs. A client that keeps running while the
+  server restarts can get an id again that names a module it already loaded.
 - A process that R forks (for example with `parallel::mclapply`) keeps the client id of its
   parent. Two such processes share their sessions, so one of them can get an answer for what only
   the other has.
