@@ -185,7 +185,8 @@ empty id is the anonymous client.
   same id and a deterministic compiler give the same C text, so the second client gets the object
   file from the cache. A `CompileFirVersion` patch hits only if the client requested the same
   stubs in the same order. The bytecode-to-C `Compile` RPC uses the cache too, except with
-  `no_cache`. A `ClearCache` without hashes empties it.
+  `no_cache`. A `ClearCache` without hashes removes its entries. It doesn't cancel a compile in
+  progress, which stores its (valid) object file afterward.
 - The Java front end (BC→FIŘ, optimizations, FIŘ→C) runs again for each client, so each client
   gets its own correct session. Only byte-identical C text shares an object file, so a difference
   in the C causes a miss, not a wrong result. For warm benchmark closures at `-O3`, the front end
@@ -199,8 +200,8 @@ empty id is the anonymous client.
   session for a module without stubs, on either path: a stub request for the module answers
   `NOT_FOUND`, which no stub sends.
   Concurrent misses wait for one front end. For a module with stubs, the cache keeps an empty
-  entry, and each client compiles its own session. A `ClearCache` without hashes empties the
-  cache.
+  entry, and each client compiles its own session. A `ClearCache` without hashes removes the
+  entries. It doesn't cancel a front end in progress, which stores its (valid) response afterward.
 - All clients share one `GNURSession`. The first `Init` creates it. A later `Init` with a
   different R version only logs a warning: the server has one R installation, and the version is
   only a label.
