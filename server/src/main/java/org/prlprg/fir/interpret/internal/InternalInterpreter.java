@@ -1145,14 +1145,14 @@ public final class InternalInterpreter implements Interpreter {
   }
 
   /// Mark the binding of `st variable = value` missing if it binds an unsupplied parameter's
-  /// default at the closure's entry ([Function#defaultedParameter]), and clear the mark otherwise.
+  /// default at the closure's entry ([Function#entryParameter]), and clear the mark otherwise.
   private void markMissing(Statement statement, NamedVariable variable, Value value) {
     var frame = topFrame();
     var cfg = Objects.requireNonNull(statement.parentBB()).owner();
     var version = cfg.scope();
     var parameter =
         cfg == version.body() || cfg == version.fallback()
-            ? frame.function().defaultedParameter(version, cfg, variable, statement.arg(0))
+            ? frame.function().entryParameter(version, cfg, variable, statement.arg(0))
             : null;
     var marks = missingMarks.computeIfAbsent(frame.environment(), _ -> new HashMap<>());
     if (parameter != null

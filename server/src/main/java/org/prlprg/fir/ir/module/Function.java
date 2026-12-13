@@ -152,18 +152,22 @@ public final class Function {
   }
 
   /// The parameter of `st variable = value` in `cfg`, a CFG of `version` that runs at the
-  /// closure's entry, if `value` is the phi that merges the parameter with its default (see
-  /// `bc2fir`'s `compileParameter`). GNU-R marks the binding of an unsupplied parameter with a
-  /// default, so `missing` is TRUE until it is assigned again.
-  public @Nullable FunctionParameter defaultedParameter(
+  /// closure's entry, if `value` is the parameter or the phi that merges it with its default (see
+  /// `bc2fir`'s `compileParameter`). GNU-R marks the binding of an unsupplied parameter
+  /// (`MISSING`), which `missing` and S4 dispatch read until it is assigned again.
+  public @Nullable FunctionParameter entryParameter(
       Abstraction version, CFG cfg, NamedVariable variable, Argument value) {
     var index = parameterNames.indexOf(variable);
-    if (index < 0
-        || formals().get(index).value().equals(SEXPs.MISSING_ARG)
-        || !(value instanceof Read(var phi))) {
+    if (index < 0 || !(value instanceof Read(var phi))) {
       return null;
     }
     var parameter = version.parameters().get(index);
+    if (phi.equals(parameter)) {
+      return parameter;
+    }
+    if (formals().get(index).value().equals(SEXPs.MISSING_ARG)) {
+      return null;
+    }
     var parameterRead = new Read(parameter);
     return cfg.bbs().stream()
             .anyMatch(

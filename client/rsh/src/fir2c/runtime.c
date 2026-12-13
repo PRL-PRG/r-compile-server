@@ -1044,11 +1044,11 @@ SEXP Fir_super_load(SEXP symbol, SEXP env) {
 
 void Fir_store_parameter(SEXP symbol, SEXP value, SEXP env, SEXP parameter) {
   Rf_defineVar(symbol, value, env);
-  if (parameter == R_MissingArg && value != R_MissingArg) {
-    // `applyClosure` binds a default with `MISSING` 2.
+  if (parameter == R_MissingArg && symbol != R_DotsSymbol) {
+    // `applyClosure` marks an unsupplied parameter with `MISSING` 1, or 2 if it has a default.
     R_varloc_t loc = R_findVarLocInFrame(env, symbol);
     if (!R_VARLOC_IS_NULL(loc)) {
-      SET_MISSING(loc.cell, 2);
+      SET_MISSING(loc.cell, value == R_MissingArg ? 1 : 2);
     }
   }
 }
@@ -2234,7 +2234,7 @@ SEXP Fir_bc_baseline_call(SEXP pool, SEXP env, int argc, SEXP const *args) {
       value = Rf_mkPROMISE(CAR(formal), env);
     }
     PROTECT(value);
-    Rf_defineVar(TAG(formal), value, env);
+    Fir_store_parameter(TAG(formal), value, env, args[i]);
     UNPROTECT(1);
   }
   ASSERT(formal == R_NilValue, "bytecode baseline called with fewer arguments than formals");

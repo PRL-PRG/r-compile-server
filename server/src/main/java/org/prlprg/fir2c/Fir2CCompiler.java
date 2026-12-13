@@ -2308,7 +2308,7 @@ public final class Fir2CCompiler {
               }
               case Store(var storeType, var variable) -> {
                 var arg = emitArgument(args.getFirst());
-                var parameter = defaultedParameter(variable, args.getFirst());
+                var parameter = entryParameter(variable, args.getFirst());
                 switch (storeType) {
                   case LOCAL_VAR -> {
                     if (args.getFirst() instanceof Read(AssigneeOf box)
@@ -3444,7 +3444,7 @@ public final class Fir2CCompiler {
                 || store.parentBB() != statement.parentBB()
                 || !(store.expression() instanceof Store(var storeType, var variable))
                 || storeType != Store.StoreType.LOCAL_VAR
-                || defaultedParameter(variable, store.arg(0)) != null
+                || entryParameter(variable, store.arg(0)) != null
                 || !loads().get(variable).isEmpty()) {
               return null;
             }
@@ -3463,10 +3463,10 @@ public final class Fir2CCompiler {
             return loads;
           }
 
-          /// [Function#defaultedParameter] at the closure's entry, if the C code keeps it a SEXP.
-          private @Nullable Register defaultedParameter(NamedVariable variable, Argument value) {
+          /// [Function#entryParameter] at the closure's entry, if the C code keeps it a SEXP.
+          private @Nullable Register entryParameter(NamedVariable variable, Argument value) {
             var parameter =
-                cfg == root ? function.defaultedParameter(version, cfg, variable, value) : null;
+                cfg == root ? function.entryParameter(version, cfg, variable, value) : null;
             return parameter != null && registerRepr(parameter) == Repr.SEXP ? parameter : null;
           }
 

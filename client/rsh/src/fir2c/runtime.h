@@ -561,8 +561,8 @@ SEXP Fir_reflective_store(SEXP promise, SEXP symbol, SEXP value);
 SEXP Fir_super_load(SEXP symbol, SEXP env);
 void Fir_super_store(SEXP symbol, SEXP value, SEXP env);
 /// `Rf_defineVar` of a parameter at the closure's entry, where `value` is `parameter` or its
-/// default. If `parameter` is missing, the binding gets GNU-R's mark of a missing parameter with a
-/// default (`missing` is TRUE until it is assigned again).
+/// default. If `parameter` is missing, the binding gets GNU-R's `MISSING` mark of an unsupplied
+/// parameter, which `missing` and S4 dispatch read until the binding is assigned again.
 void Fir_store_parameter(SEXP symbol, SEXP value, SEXP env, SEXP parameter);
 /// `Rf_defineVar(symbol, Rf_ScalarReal(value), env)` (and `_int`, `_lgl`), but an existing binding
 /// that isn't locked or active gets the value in its cell, without an allocation, as bytecode's
