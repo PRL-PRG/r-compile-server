@@ -133,11 +133,14 @@ public class RshCompiler {
                 .filter(p -> p.toString().endsWith(".h") || p.toString().endsWith(".hpp"))
                 .sorted()
                 .toList()) {
-          var attributes = java.nio.file.Files.readAttributes(path, BasicFileAttributes.class);
-          hasher
-              .putString(path.toString(), StandardCharsets.UTF_8)
-              .putLong(attributes.size())
-              .putLong(attributes.lastModifiedTime().toMillis());
+          hasher.putString(path.toString(), StandardCharsets.UTF_8);
+          try {
+            var attributes = java.nio.file.Files.readAttributes(path, BasicFileAttributes.class);
+            hasher.putLong(attributes.size()).putLong(attributes.lastModifiedTime().toMillis());
+          } catch (java.nio.file.NoSuchFileException _) {
+            // Removed since the walk: the stamp differs, so the object cache misses.
+            hasher.putLong(-1);
+          }
         }
       }
     }
