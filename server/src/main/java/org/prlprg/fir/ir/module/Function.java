@@ -193,8 +193,9 @@ public final class Function {
     return isEntryValue && isFirstStoreInOwnEnv(store, variable) ? parameter : null;
   }
 
-  /// Whether no path from `store`'s CFG's first `mkenv` to `store` stores `variable`, or makes or
-  /// pops another environment (an inlined callee's).
+  /// Whether no path from `store`'s CFG's first `mkenv` to `store` stores `variable` into that
+  /// environment, or makes another environment that is still current at `store` (an inlined
+  /// callee's). A `mkenv` and its `popenv` before `store` are skipped, with the stores between.
   private static boolean isFirstStoreInOwnEnv(Statement store, NamedVariable variable) {
     var storeBb = Objects.requireNonNull(store.parentBB());
     var ownMkEnv =
@@ -205,34 +206,46 @@ public final class Function {
     if (ownMkEnv == null) {
       return false;
     }
-    var visited = new HashSet<BB>();
-    var worklist = new ArrayDeque<Map.Entry<BB, Integer>>();
-    worklist.add(Map.entry(storeBb, storeBb.statements().indexOf(store)));
+    // A block, the index of the statement to scan back from, and the number of `popenv`s seen
+    // since `store` whose `mkenv` isn't seen yet.
+    record Position(BB bb, int index, int depth) {}
+    var visited = new HashSet<Map.Entry<BB, Integer>>();
+    var worklist = new ArrayDeque<Position>();
+    worklist.add(new Position(storeBb, storeBb.statements().indexOf(store), 0));
+    var maxDepth = storeBb.owner().bbs().stream().mapToInt(bb -> bb.statements().size()).sum();
     while (!worklist.isEmpty()) {
       var next = worklist.poll();
-      var bb = next.getKey();
+      var bb = next.bb();
+      var depth = next.depth();
       var reachedOwnMkEnv = false;
-      for (var i = next.getValue() - 1; i >= 0 && !reachedOwnMkEnv; i--) {
+      for (var i = next.index() - 1; i >= 0 && !reachedOwnMkEnv; i--) {
         var statement = bb.statements().get(i);
-        if (statement == ownMkEnv) {
+        var expression = statement.expression();
+        if (expression instanceof PopEnv) {
+          depth++;
+        } else if (expression instanceof MkEnv && depth > 0) {
+          depth--;
+        } else if (expression instanceof MkEnv) {
+          if (statement != ownMkEnv) {
+            return false;
+          }
           reachedOwnMkEnv = true;
-        } else if (statement.expression() instanceof MkEnv
-            || statement.expression() instanceof PopEnv
-            || statement.expression() instanceof Store(var type, var stored)
-                && type == StoreType.LOCAL_VAR
-                && stored.equals(variable)) {
+        } else if (depth == 0
+            && expression instanceof Store(var type, var stored)
+            && type == StoreType.LOCAL_VAR
+            && stored.equals(variable)) {
           return false;
         }
       }
       if (reachedOwnMkEnv) {
         continue;
       }
-      if (bb.isEntry()) {
+      if (bb.isEntry() || depth > maxDepth) {
         return false;
       }
       for (var predecessor : bb.predecessors()) {
-        if (visited.add(predecessor)) {
-          worklist.add(Map.entry(predecessor, predecessor.statements().size()));
+        if (visited.add(Map.entry(predecessor, depth))) {
+          worklist.add(new Position(predecessor, predecessor.statements().size(), depth));
         }
       }
     }
