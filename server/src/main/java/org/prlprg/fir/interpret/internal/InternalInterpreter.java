@@ -166,8 +166,8 @@ public final class InternalInterpreter implements Interpreter {
   /// environment's marked variables, with the value they were bound to (another binding clears
   /// the mark).
   private final Map<EnvSXP, Map<String, SEXP>> missingMarks = new IdentityHashMap<>();
-  /// Each executed store's [Function#entryParameter]. Cleared at each top-level call, since the
-  /// module is only optimized between them.
+  /// Each executed store's [Function#entryParameter]. Cleared around each top-level call, since
+  /// the module is only optimized between them.
   private final Map<Statement, Optional<FunctionParameter>> entryParameters =
       new IdentityHashMap<>();
 
@@ -408,6 +408,7 @@ public final class InternalInterpreter implements Interpreter {
       throw fail("Unhandled interpreter crash", e);
     } finally {
       evaluateRanFallbacks();
+      entryParameters.clear();
     }
   }
 
@@ -1158,7 +1159,7 @@ public final class InternalInterpreter implements Interpreter {
     var cfg = Objects.requireNonNull(statement.parentBB()).owner();
     var version = cfg.scope();
     var parameter =
-        cfg == version.body() || cfg == version.fallback()
+        version.isRoot(cfg)
             ? entryParameters
                 .computeIfAbsent(
                     statement,
