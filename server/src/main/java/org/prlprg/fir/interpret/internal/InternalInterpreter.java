@@ -15,6 +15,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.Stack;
 import java.util.concurrent.CancellationException;
@@ -83,6 +84,7 @@ import org.prlprg.fir.ir.type.Signature;
 import org.prlprg.fir.ir.type.Type;
 import org.prlprg.fir.ir.value.Value;
 import org.prlprg.fir.ir.variable.AssigneeOf;
+import org.prlprg.fir.ir.variable.FunctionParameter;
 import org.prlprg.fir.ir.variable.NamedVariable;
 import org.prlprg.fir.ir.variable.OptionalNamedVariable;
 import org.prlprg.fir.ir.variable.Register;
@@ -164,6 +166,10 @@ public final class InternalInterpreter implements Interpreter {
   /// environment's marked variables, with the value they were bound to (another binding clears
   /// the mark).
   private final Map<EnvSXP, Map<String, SEXP>> missingMarks = new IdentityHashMap<>();
+  /// Each executed store's [Function#entryParameter]. Cleared at each top-level call, since the
+  /// module is only optimized between them.
+  private final Map<Statement, Optional<FunctionParameter>> entryParameters =
+      new IdentityHashMap<>();
 
   /// Whether the most-recently-returned [#run(StackFrame, CFG, Abstraction)] deopt-restored at
   /// some point. Set right before `run` returns and consumed (reset) by [#call]; used to check
@@ -387,6 +393,7 @@ public final class InternalInterpreter implements Interpreter {
     // Pinned, because evaluating a version optimizes the module, including the code this is in
     // the middle of interpreting. The optimizations run once this returns.
     try (var _ = module.pin()) {
+      entryParameters.clear();
       var function = module.lookupFunction(Variable.named(functionName));
       if (function == null) {
         throw fail("Unknown function: " + functionName);
@@ -1152,7 +1159,11 @@ public final class InternalInterpreter implements Interpreter {
     var version = cfg.scope();
     var parameter =
         cfg == version.body() || cfg == version.fallback()
-            ? frame.function().entryParameter(version, statement)
+            ? entryParameters
+                .computeIfAbsent(
+                    statement,
+                    _ -> Optional.ofNullable(frame.function().entryParameter(version, statement)))
+                .orElse(null)
             : null;
     var marks = missingMarks.computeIfAbsent(frame.environment(), _ -> new HashMap<>());
     if (parameter != null
