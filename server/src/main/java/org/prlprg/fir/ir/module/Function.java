@@ -165,6 +165,13 @@ public final class Function {
   /// `compileParameter`), or anything if the version types the parameter missing (its default, or
   /// the missing argument). GNU-R marks the binding of an unsupplied parameter (`MISSING`), which
   /// `missing` and S4 dispatch read until it is assigned again.
+  ///
+  /// Limit: `ElideDeadStore` and `PromoteStaticallyKnownVariables` can leave one store, before a
+  /// deopt or a region exit, of a value that the code assigned later (`n <- 5`, or the default
+  /// phi again). In a version that types the parameter missing, or with the phi, it is marked
+  /// though GNU-R's binding isn't. Nothing reads the mark there today: a reader of the
+  /// environment blocks both passes, and C code can't deopt. It becomes wrong if a pass moves
+  /// such a store where a reader of the mark (`missing`, S4 dispatch) can see it.
   public @Nullable FunctionParameter entryParameter(Abstraction version, Statement store) {
     if (!(store.expression() instanceof Store(var storeType, var variable))
         || storeType != StoreType.LOCAL_VAR) {

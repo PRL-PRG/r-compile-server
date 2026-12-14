@@ -175,7 +175,7 @@ class JitTieringTest {
   /// does, also for a constant default: S4 dispatch gives that promise the method's default and the
   /// method's frame (`R_execMethod`). The script is that of the probe that found it (a sourced
   /// file); the same checks through [#assertChecked] passed without the fix, for a reason not
-  // found.
+  /// found.
   @Test
   void s4MethodDefault() throws Exception {
     var file = Files.createTempFile("jit-s4", ".R");
