@@ -139,6 +139,45 @@ public class GNURSessionTest {
     Assertions.assertThrows(PackageLoadException.class, () -> session.getNamespace("refb", "1.0"));
   }
 
+  /// An environment `e1` fails to read (it refers to a package that fails to load) after `e2`,
+  /// which refers to `e1`, was read (a lazy-load database binds them in alphabetical order). A
+  // later object that refers to `e2` only reads `e2` again, so
+  // it
+  /// fails too, and doesn't get `e2` with an unfilled `e1`.
+  @Test
+  public void testFailedEnvironmentRead() throws IOException {
+    for (var name : new String[] {"refc", "refd"}) {
+      Files.createDirectories(tempDir.resolve(name).resolve("R"));
+      Files.writeString(
+          tempDir.resolve(name).resolve("DESCRIPTION"), "Package: " + name + "\nVersion: 1.0\n");
+      Files.writeString(tempDir.resolve(name).resolve("R").resolve(name), "");
+    }
+    Files.writeString(tempDir.resolve("refd/R/refd.rdx"), "not a package database");
+    GNUR.instance()
+        .eval(
+            """
+            ns <- new.env()
+            ns$.__NAMESPACE__. <- new.env()
+            ns$.__NAMESPACE__.$spec <- c(name = "refd", version = "1.0")
+            e1 <- new.env(parent = globalenv())
+            e2 <- new.env(parent = globalenv())
+            e1$a_inner <- e2
+            e1$z_f <- local(function() 1, ns)
+            e2$outer <- e1
+            from <- new.env()
+            from$h <- local(function() 1, e1)
+            from$k <- local(function() 2, e2)
+            tools:::makeLazyLoadDB(from, "%s")
+            NULL
+            """
+                .formatted(tempDir.resolve("refc/R/refc")));
+    var db =
+        new PackageDatabase(new GNURSession(RVersion.LATEST_AWARE, RDir, tempDir), tempDir, "refc");
+
+    Assertions.assertThrows(PackageLoadException.class, () -> db.getObject("h"));
+    Assertions.assertThrows(PackageLoadException.class, () -> db.getObject("k"));
+  }
+
   @Test
   public void testLoadBase() throws IOException {
     var session = new GNURSession(RVersion.LATEST_AWARE, RDir, null);

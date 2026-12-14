@@ -31,6 +31,8 @@ public class PackageDatabase {
   /// The environments of `tmpEnvs` by name. An environment is added before its content is read,
   /// so a reference to it from its own content (a cycle) gets the same object.
   private final HashMap<String, UserEnvSXP> envs = new HashMap<>();
+  /// The names of `envs` in the order they were added.
+  private final List<String> envOrder = new ArrayList<>();
 
   private class EnvHook implements RDSReader.Hook {
     @Override
@@ -44,7 +46,9 @@ public class PackageDatabase {
         return env;
       }
       env = new UserEnvSXP();
+      var start = envOrder.size();
       envs.put(name, env);
+      envOrder.add(name);
       try {
         // An environment other than a special one (global, namespace, base...) is serialized as a
         // list (see `makeLazyLoadDB`).
@@ -52,9 +56,16 @@ public class PackageDatabase {
           throw new IOException("Persistent environment " + name + " isn't serialized as a list");
         }
         fillEnv(env, v);
-      } catch (IOException | RuntimeException e) {
-        // A later reference must fail too, not get the empty environment.
-        envs.remove(name);
+      } catch (Throwable e) {
+        // A later reference must read it again, not get the unfilled environment. So must one to
+        // an environment read during this read, which may refer to it.
+        var dropped = envOrder.subList(start, envOrder.size());
+        dropped.forEach(
+            n -> {
+              envs.remove(n);
+              objects.remove(n);
+            });
+        dropped.clear();
         throw e;
       }
       return env;
