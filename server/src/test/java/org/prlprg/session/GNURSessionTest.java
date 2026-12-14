@@ -106,6 +106,39 @@ public class GNURSessionTest {
     Assertions.assertThrows(RuntimeException.class, () -> session.getNamespace("nordx", "1.0"));
   }
 
+  /// A package loads when a package that one of its objects refers to fails to load. That object
+  /// isn't bound, and the failed package isn't registered, so a later request tries it again.
+  @Test
+  public void testFailedDependency() throws IOException {
+    for (var name : new String[] {"refa", "refb"}) {
+      Files.createDirectories(tempDir.resolve(name).resolve("R"));
+      Files.writeString(
+          tempDir.resolve(name).resolve("DESCRIPTION"), "Package: " + name + "\nVersion: 1.0\n");
+      Files.writeString(tempDir.resolve(name).resolve("R").resolve(name), "");
+    }
+    Files.writeString(tempDir.resolve("refb/R/refb.rdx"), "not a package database");
+    GNUR.instance()
+        .eval(
+            """
+            ns <- new.env()
+            ns$.__NAMESPACE__. <- new.env()
+            ns$.__NAMESPACE__.$spec <- c(name = "refb", version = "1.0")
+            from <- new.env()
+            from$f <- local(function() 1, ns)
+            from$g <- local(function() 2, globalenv())
+            tools:::makeLazyLoadDB(from, "%s")
+            NULL
+            """
+                .formatted(tempDir.resolve("refa/R/refa")));
+    var session = new GNURSession(RVersion.LATEST_AWARE, RDir, tempDir);
+
+    var refa = session.getNamespace("refa", "1.0");
+
+    Assertions.assertTrue(refa.getLocal("g").isPresent());
+    Assertions.assertFalse(refa.getLocal("f").isPresent());
+    Assertions.assertThrows(PackageLoadException.class, () -> session.getNamespace("refb", "1.0"));
+  }
+
   @Test
   public void testLoadBase() throws IOException {
     var session = new GNURSession(RVersion.LATEST_AWARE, RDir, null);

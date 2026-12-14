@@ -120,8 +120,20 @@ public class GNURSession implements RSession {
     return null;
   }
 
-  // We should also handle installation of a package from a GitHub repo?
+  /// Load the package's namespace.
+  ///
+  /// @throws PackageLoadException If it fails. The namespace isn't registered then, so a later
+  /// request tries again.
   public synchronized void loadPackage(String name, String version) {
+    try {
+      loadPackageNamespace(name, version);
+    } catch (RuntimeException e) {
+      throw new PackageLoadException(name, version, e);
+    }
+  }
+
+  // We should also handle installation of a package from a GitHub repo?
+  private void loadPackageNamespace(String name, String version) {
     var pkgDir = resolvePaths(name);
     if (pkgDir == null) {
       installPackage(name);

@@ -203,9 +203,11 @@ public class PackageDatabase {
     for (var name : index.keySet()) {
       // LOGGER.info("Loading " + name);
 
+      // An object that refers to a package that fails to load isn't bound. The failed package
+      // isn't registered, so a later request tries it again.
       try {
         readObject(name, index);
-      } catch (RDSException e) {
+      } catch (RDSException | PackageLoadException e) {
         LOGGER.warning("Error loading " + name + ": " + e.getMessage());
       }
     }

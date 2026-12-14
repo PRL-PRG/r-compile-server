@@ -527,6 +527,7 @@ Paths are from the repository root. Keep this file current when you add, move, o
 - `DESCRIPTION.java` — DESCRIPTION file parser.
 - `GNURSession.java` — RSession for a GNU-R installation (R_HOME and its library).
 - `PackageDatabase.java` — Read a package database.
+- `PackageLoadException.java` — A package's namespace failed to load.
 - `RSession.java` — Interface to an R session: base environment, builtins, packages.
 
 ### `sexp/` — SEXPs: R runtime objects.
