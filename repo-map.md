@@ -76,7 +76,7 @@ Paths are from the repository root. Keep this file current when you add, move, o
 
 - `server/pom.xml` — Maven build.
 - `server/Makefile` — Build and test targets (calls Maven).
-- `server/mvnw`, `server/mvnw.cmd`, `server/.mvn/` — Maven wrapper and JVM options.
+- `server/mvnw`, `server/mvnw.cmd`, `server/.mvn/` — Maven wrapper, JVM options, and Maven options (longer retries of HTTP 429 and 503).
 - `server/.idea/`, `server/.settings/`, `server/.claude/`, `server/.aiignore`, `server/.tool-versions` — Editor and agent configuration.
 - `server/.jqwik-database` — JQwik's saved property-test state.
 - `server/doc/README.md` — Index of the server's documentation.
