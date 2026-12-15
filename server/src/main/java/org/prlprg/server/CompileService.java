@@ -84,8 +84,7 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
   /// Responses of `CompileFirClosure` whose module has no stub, shared by all clients. Such a
   /// module's session never changes, since no stub can request a version, so a client that claims
   /// the same id for the same request gets the same response. The value is empty for a module with
-  // stubs: each client
-  /// then compiles its own.
+  /// stubs: each client then compiles its own.
   private final Cache<ClosureKey, Optional<Messages.FirClosureResponse>> closures =
       CacheBuilder.newBuilder()
           .maximumWeight(CLOSURE_CACHE_BYTES)
