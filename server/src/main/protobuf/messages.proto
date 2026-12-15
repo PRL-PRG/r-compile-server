@@ -67,8 +67,11 @@ message FirClosureRequest {
   optional bytes recording = 3;
   uint32 threshold = 4;// The client's call threshold: how many calls the recording has about
   uint32 cc_opt = 5;
-  // Identifies the client process, whose modules are its own. Empty for an anonymous client.
+  // Identifies the client process, whose modules are its own. Must not be empty.
   string client = 6;
+  // The ids of all modules this client process received, from any server run. The server never
+  // gives the client one of them again.
+  repeated string loaded = 7;
 }
 
 // The module's first piece: the closure's function, with its specialized versions as stubs.

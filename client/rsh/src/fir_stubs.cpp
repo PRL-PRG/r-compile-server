@@ -24,6 +24,7 @@ extern RCNTXT *R_GlobalContext;
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 namespace rsh {
 
@@ -68,6 +69,11 @@ std::string const &client_id() {
   }();
   return id;
 }
+
+// The ids of every module this process received from any server, which each closure request
+// sends, so that no server gives the process one of them again. Shared by every `FirStubClient`.
+std::mutex LOADED_MUTEX;
+std::vector<std::string> LOADED;
 
 // A request for a stub's version (if `closure` is empty) or a closure's module. `module` and `id`
 // are copies, because the worker thread reads them, and the stub may be gone by then (its module
@@ -179,7 +185,15 @@ class FirStubClient {
       grpc::ClientContext context;
       grpc::Status status;
       if (request.closure) {
+        {
+          std::lock_guard<std::mutex> lock(LOADED_MUTEX);
+          request.closure->mutable_loaded()->Add(LOADED.begin(), LOADED.end());
+        }
         status = server->CompileFirClosure(&context, *request.closure, &answer.closure_response);
+        if (status.ok()) {
+          std::lock_guard<std::mutex> lock(LOADED_MUTEX);
+          LOADED.push_back(answer.closure_response.module());
+        }
       } else {
         protocol::FirVersionRequest message;
         message.set_module(request.module);

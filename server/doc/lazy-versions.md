@@ -166,17 +166,23 @@ a name, can load more than one module.
 #### Several clients
 
 The server serves several clients at the same time. gRPC runs the requests on a thread pool. Each
-client process sends a random id (`client` in `FirClosureRequest` and `FirVersionRequest`). An
-empty id is the anonymous client.
+client process sends a random id (`client` in `FirClosureRequest` and `FirVersionRequest`).
+`CompileFirClosure` refuses an empty id (`INVALID_ARGUMENT`). In `FirVersionRequest`, an empty id
+is the anonymous client.
 
 - `FirModules` keys each session by the client and the module id. A session records what one
   client has, so two clients never share a session. A module that is registered for the anonymous
   client (as the test JVM does with `FirModules#freshId`, ids `m<n>`) is visible to every client.
-- The module id of `CompileFirClosure` is a hash of the request fields (all but `name` and `client`) and a
-  random salt of the server run (`h` and 16 hex digits, `CompileService#moduleIdBase`). If the
-  client already has that id, `FirModules#claimId` appends a counter (`_1`, `_2`, ...). Thus an id
-  is unique for each client, and two clients that send the same closure to one server run get the
-  same id. If the compile fails, `FirModules#release` frees the id, so a retry gets it again.
+  Only the test harness registers such modules. A module of `CompileFirClosure` always has a
+  named client, so a stub from an earlier server run never finds another client's module.
+- The module id of `CompileFirClosure` is a hash of the request fields (all but `name`, `client`
+  and `loaded`): `h` and 16 hex digits (`CompileService#moduleIdBase`). So the id depends only on
+  the request, also across server runs.
+- `loaded` has the ids of all modules that the client process received, from any server run. The
+  server claims them for the client first (`FirModules#claim`). If the client already has the
+  id, `FirModules#claimId` appends a counter (`_1`, `_2`, ...). Thus an id is unique for each
+  client, and two clients that send the same closure get the same id. If the compile fails,
+  `FirModules#release` frees the new id (not the `loaded` ids), so a retry gets it again.
 - `CompileService#compileObject` keeps the object files in a cache (Guava, at most 64 MiB, least
   recently used first out). The key is the SHA-256 of the C text, with the C optimization level,
   the runtime variant and the stats flag. The key also has a hash of the path, size and
@@ -333,6 +339,11 @@ The request (`FirClosureRequest`, `proto/messages.proto`) holds:
 
 - `closure`: the closure with its bytecode body and its environment, serialized with R's
   serialization;
+- `client`: the client process's id (see [Several clients](#several-clients));
+- `loaded`: the ids of the modules that the client received (see
+  [Several clients](#several-clients)). The client's worker fills it immediately before it sends
+  the request, and adds the id of each answer it receives. The list is process-wide: `fir_connect`
+  to another address makes a new `FirStubClient`, and the list stays;
 - `name`: the closure's name (the `name` option of `rsh_cmpfun`, else the function's name in the
   call), only for the server's logs and errors. The module's root function is always `closure`
   (`CompileService#ROOT`), so the name doesn't change the module. The log "Compiled closure
@@ -411,16 +422,19 @@ of calls.
   (`x[k]`) gets no specialized version.
 - The server never removes a module from `FirModules`. It also keeps every id that it gave to
   each client (`FirModules#claimId`), except the ids of failed compiles.
-- Two clients share an object file or a response only if they send byte-identical requests. The
+- Two clients share an object file or a response only if they send byte-identical requests
+  (apart from `name`, `client` and `loaded`). The
   request has the serialized closure with its environment: a closure in the global environment
   shares, but a closure over a local environment shares only if the environment's data is equal.
   The recording must also be equal. Only a module without stubs shares its response; a module with
   stubs runs the front end for each client. `JitTieringTest#sharedByProcesses` checks the
   response with a module without stubs (no recording, as on macOS), and the object file with a
   module with stubs (a recording).
-- An id is unique for a client only with high probability across server restarts: the salt of
-  the new run makes a repeat of an id that the client already loaded improbable (one in 2^64 per
-  pair of ids), not impossible.
+- Two different requests can get the same id base, if their digests start with the same 16 hex
+  digits (one in 2^64 per pair). Then the second gets a suffix, as for a repeat.
+- A client that connects to a new server keeps its old worker. If an answer of the old server
+  arrives after the new worker sent a request, `loaded` in that request misses the answer's id.
+- `loaded` grows with each module that the process receives, and every closure request sends it.
 - A process that R forks (for example with `parallel::mclapply`) keeps the client id of its
   parent. Two such processes share their sessions, so one of them can get an answer for what only
   the other has.
@@ -452,7 +466,9 @@ of calls.
   server compiles one module for the closure (registered for a named client if it has stubs). Its `sharedByProcesses` method checks
   that two R processes that run the same script share the work: the response cache for a module
   without stubs, else the module id and the object file. Its `reflection` method checks that a closure that
-  reflects on its environment (`get`) returns plain R's values in the optimized tier. It doesn't use `GNUR#rshInstance`, because enabling
+  reflects on its environment (`get`) returns plain R's values in the optimized tier. Its
+  `secondServer` method connects one R process to two servers in turn, and checks that an equal
+  closure reaches the optimized tier on the second (with `loaded`, it gets a new id). It doesn't use `GNUR#rshInstance`, because enabling
   GNU-R's JIT would change what the eval tests run.
 - `StubThresholdTest` runs one example with the stub threshold 2, and checks that the run leaves
   fewer versions evaluated than with threshold 1.
@@ -471,8 +487,11 @@ of calls.
   `testCompileFirClosureWithStubsNotCached` and `testCompileFirClosureCachedTwice` check the
   response cache: a hit runs no front end, no client gets a session for the module, a module
   with stubs is never served from it, and a client that already has the id compiles again.
-  `testCompileFirClosureFailureReleasesId` and `testModuleIdsDifferAcrossServerRuns` check the
-  release of an id and the salt.
+  `testCompileFirClosureFailureReleasesId` checks that a failure releases only the new id.
+  `testModuleIdsAcrossServerRuns` checks that another service gives the same id, a suffix for an
+  id in `loaded`, and `NOT_FOUND` for a stub of the earlier run. `testCompileFirClosureNeedsClient`
+  checks the refusal of an empty client. `testCompileFirClosureIgnoresName` checks that a request
+  under another name gets the cached response or object file.
 - `ManualFirServer` (test sources) serves one example for running `eval.R` by hand.
 - `VersionBenchmark` (a benchmark, not a test) runs a `#? benchmark:` example's call on the lazy
   module through `EvalQuery`'s path, with the client's default threshold (10). It runs the

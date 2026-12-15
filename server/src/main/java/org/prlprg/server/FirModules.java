@@ -1,5 +1,6 @@
 package org.prlprg.server;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
@@ -14,7 +15,8 @@ import org.prlprg.fir2c.Fir2CSession;
 /// finds the module and what the client already has of it (see `server/doc/lazy-versions.md`).
 ///
 /// A module is the client's own: other clients have their own sessions, even of the same module. A
-/// module registered for the anonymous client `""` is visible to every client.
+/// module registered for the anonymous client `""` is visible to every client: only the test
+/// harness registers such modules ([#freshId]).
 public final class FirModules {
   /// A registered module.
   ///
@@ -52,6 +54,11 @@ public final class FirModules {
         return id;
       }
     }
+  }
+
+  /// Mark `ids` as claimed for `client`, which has them already.
+  public void claim(String client, Collection<String> ids) {
+    ids.forEach(id -> claimed.add(new Key(client, id)));
   }
 
   /// Make `id` claimable again for `client`, which got no code for it (its compile failed).

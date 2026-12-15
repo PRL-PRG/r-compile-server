@@ -82,10 +82,13 @@ public class ServerTests {
     blockingStub = CompileServiceGrpc.newBlockingStub(channel);
   }
 
+  private final List<Runnable> shutdowns = new ArrayList<>();
+
   @AfterEach
   public void tearDown() {
     assert server != null;
     server.shutdown();
+    shutdowns.forEach(Runnable::run);
   }
 
   @Test
@@ -369,9 +372,9 @@ public class ServerTests {
     resources.register(channel, Duration.ofSeconds(3));
     assert blockingStub != null;
 
-    var response = blockingStub.compileFirClosure(addOneRequest());
+    var response = compileFirClosure(addOneRequest(), "a");
     var entry =
-        Objects.requireNonNull(firModules.get("", response.getModule()), "module registered");
+        Objects.requireNonNull(firModules.get("a", response.getModule()), "module registered");
     assertFalse(response.getCode().isEmpty(), "an object file");
     assertEquals("Fir_" + response.getModule() + "_fun_init_closure", response.getInit());
     assertEquals("Fir_" + response.getModule() + "_fun_from_r_closure", response.getFromR());
@@ -422,7 +425,11 @@ public class ServerTests {
 
     // When the client calls the stub, the specialized version is evaluated.
     blockingStub.compileFirVersion(
-        Messages.FirVersionRequest.newBuilder().setModule(session.id()).setStub(0).build());
+        Messages.FirVersionRequest.newBuilder()
+            .setClient("a")
+            .setModule(session.id())
+            .setStub(0)
+            .build());
     assertTrue(specialized.isEvaluated());
     assertNoEvaluatedAssume(function);
   }
@@ -726,26 +733,76 @@ public class ServerTests {
             .setClosure(RDSWriter.writeByteString(SEXPs.integer(1)))
             .setName("notAClosure")
             .setClient("a")
+            .addLoaded("x")
             .build();
     var error =
         assertThrows(StatusRuntimeException.class, () -> blockingStub.compileFirClosure(request));
     assertEquals(Status.Code.INTERNAL, error.getStatus().getCode());
-    var base = service.moduleIdBase(CompileService.requestDigest(request));
+    var base = CompileService.moduleIdBase(CompileService.requestDigest(request));
     assertEquals(base, firModules.claimId("a", base));
+    assertEquals("x_1", firModules.claimId("a", "x"), "the loaded id stays claimed");
   }
 
-  /// Each server run salts the module ids, so a client that runs across a restart doesn't get an id
-  /// it already loaded.
+  /// A module id depends only on the request, so another server run gives the same id. A client
+  /// that sends the id in `loaded` gets a new one, and a stub of the earlier run's module isn't
+  /// found.
   @Test
-  void testModuleIdsDifferAcrossServerRuns() throws Exception {
-    var digest = CompileService.requestDigest(addOneRequest());
-    assertNotEquals(new CompileService().moduleIdBase(digest), service.moduleIdBase(digest));
+  void testModuleIdsAcrossServerRuns() throws Exception {
+    var request = addOneRequest();
+    var id = compileFirClosure(request, "a").getModule();
+    assertEquals(
+        id,
+        blockingStub(new CompileService()).compileFirClosure(withClient(request, "a")).getModule());
+
+    var restarted = blockingStub(new CompileService());
+    var again =
+        restarted.compileFirClosure(withClient(request, "a").toBuilder().addLoaded(id).build());
+    assertEquals(id + "_1", again.getModule());
+    var stale =
+        assertThrows(
+            StatusRuntimeException.class,
+            () ->
+                restarted.compileFirVersion(
+                    Messages.FirVersionRequest.newBuilder()
+                        .setClient("a")
+                        .setModule(id)
+                        .setStub(0)
+                        .build()));
+    assertEquals(Status.Code.NOT_FOUND, stale.getStatus().getCode());
+  }
+
+  /// A closure request without a client is refused: the anonymous client's modules are visible to
+  /// every client.
+  @Test
+  void testCompileFirClosureNeedsClient() throws Exception {
+    assert blockingStub != null;
+    var error =
+        assertThrows(
+            StatusRuntimeException.class, () -> blockingStub.compileFirClosure(addOneRequest()));
+    assertEquals(Status.Code.INVALID_ARGUMENT, error.getStatus().getCode());
+  }
+
+  /// A stub of a new in-process server for `service`, which [#tearDown] shuts down.
+  private CompileServiceGrpc.CompileServiceBlockingStub blockingStub(CompileService service)
+      throws IOException {
+    var name = InProcessServerBuilder.generateName();
+    var server =
+        InProcessServerBuilder.forName(name).directExecutor().addService(service).build().start();
+    var channel = InProcessChannelBuilder.forName(name).directExecutor().build();
+    shutdowns.add(server::shutdown);
+    shutdowns.add(channel::shutdown);
+    return CompileServiceGrpc.newBlockingStub(channel);
+  }
+
+  private static Messages.FirClosureRequest withClient(
+      Messages.FirClosureRequest request, String client) {
+    return request.toBuilder().setClient(client).build();
   }
 
   private Messages.FirClosureResponse compileFirClosure(
       Messages.FirClosureRequest request, String client) {
     assert blockingStub != null;
-    return blockingStub.compileFirClosure(request.toBuilder().setClient(client).build());
+    return blockingStub.compileFirClosure(withClient(request, client));
   }
 
   /// GNU-R's bytecode doesn't count the value of `break` or `return` on its stack, so the code
@@ -754,8 +811,8 @@ public class ServerTests {
   void testCompileFirClosureGnurBytecodeAfterBreakAndReturn() throws Exception {
     assert blockingStub != null;
     var response =
-        blockingStub.compileFirClosure(
-            benchmarkRequest("bench_shootout_fannkuchredux.R", "fannkuch", true));
+        compileFirClosure(
+            benchmarkRequest("bench_shootout_fannkuchredux.R", "fannkuch", true), "a");
     assertFalse(response.getModule().isEmpty());
   }
 
@@ -769,11 +826,11 @@ public class ServerTests {
             benchmarkRequest("bench_awf_mandelbrot.R", "mandelbrot", false),
             benchmarkRequest("bench_scalar_fib_rec.R", "run", false),
             benchmarkRequest("bench_shootout_nbody.R", "execute", false))) {
-      blockingStub.compileFirClosure(other);
+      compileFirClosure(other, "a");
     }
     var response =
-        blockingStub.compileFirClosure(
-            benchmarkRequest("bench_shootout_fannkuchredux.R", "fannkuch", false));
+        compileFirClosure(
+            benchmarkRequest("bench_shootout_fannkuchredux.R", "fannkuch", false), "a");
     assertFalse(response.getModule().isEmpty());
   }
 }

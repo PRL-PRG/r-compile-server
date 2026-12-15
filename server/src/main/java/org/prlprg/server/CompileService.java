@@ -15,7 +15,6 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.SecureRandom;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -100,9 +99,6 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
   /// What a `CompileFirClosure` response is compiled from: the request's [#requestDigest] and the
   /// state of the headers.
   private record ClosureKey(HashCode request, HashCode headers) {}
-
-  /// Mixed into module ids, see [#moduleIdBase].
-  private final long idSalt = new SecureRandom().nextLong();
 
   /// How many times the front end compiled a closure for `CompileFirClosure`.
   private final AtomicInteger frontEnds = new AtomicInteger();
@@ -361,6 +357,14 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
   public void compileFirClosure(
       Messages.FirClosureRequest request,
       StreamObserver<Messages.FirClosureResponse> responseObserver) {
+    // The anonymous client's modules are visible to every client (see `FirModules#get`).
+    if (request.getClient().isEmpty()) {
+      responseObserver.onError(
+          Status.INVALID_ARGUMENT
+              .withDescription("CompileFirClosure needs a client")
+              .asRuntimeException());
+      return;
+    }
     logger.info(
         "Received request to compile closure "
             + request.getName()
@@ -438,8 +442,8 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     }
   }
 
-  /// A hash of the fields of `request` that the module's code depends on: all but `name` and
-  /// `client`.
+  /// A hash of the fields of `request` that the module's code depends on: all but `name`, `client`
+  /// and `loaded`.
   static HashCode requestDigest(Messages.FirClosureRequest request) {
     var hasher = Hashing.sha256().newHasher();
     for (var bytes : List.of(request.getClosure(), request.getRecording())) {
@@ -453,12 +457,10 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
   }
 
   /// The id of the module for the request with `digest`, before [FirModules#claimId] makes it
-  /// unique for the client. The salt makes the ids of each server run different, so a client that
-  /// runs across a restart doesn't get an id it already loaded.
-  String moduleIdBase(HashCode digest) {
-    var hash = Hashing.sha256().newHasher().putLong(idSalt).putBytes(digest.asBytes()).hash();
+  /// unique for the client.
+  static String moduleIdBase(HashCode digest) {
     // Not `m`, which starts the ids of `FirModules#freshId`.
-    return "h" + hash.toString().substring(0, 16);
+    return "h" + digest.toString().substring(0, 16);
   }
 
   /// Claim the module id for `request`, and answer from [#closures] if possible, else compile.
@@ -466,6 +468,8 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
       throws Exception {
     var digest = requestDigest(request);
     var base = moduleIdBase(digest);
+    // The client has these ids from earlier server runs too.
+    firModules.claim(request.getClient(), request.getLoadedList());
     var id = firModules.claimId(request.getClient(), base);
     try {
       // A suffixed id gives other C names, so only the base id's response is shared.

@@ -216,6 +216,52 @@ class JitTieringTest {
     }
   }
 
+  /// A process that connects to a second server (a new run) gets a new module id for a closure
+  /// whose request is the same as one the first server answered: it sends the ids it loaded.
+  @Test
+  void secondServer() throws Exception {
+    var first = new CompileServer(0);
+    var second = new CompileServer(0);
+    first.start();
+    second.start();
+    try {
+      var output =
+          runR(
+              """
+              options(warn = 1)
+              calls <- 12L
+              report <- compiler::cmpfun(function(key, value) {
+                cat("@", key, "=", paste(deparse(value), collapse = " "), "\\n", sep = "")
+              })
+              run <- compiler::cmpfun(function(key, f) {
+                ok <- TRUE
+                for (i in seq_len(calls)) ok <- identical(f(i), i * 3 + 1) && ok
+                report(paste0(key, "_ok"), ok)
+                report(paste0(key, "_tier"), rsh::rsh_jit_tier(f))
+              })
+              invisible(compiler::enableJIT(3))
+              rsh::rsh_jit_enable(3L)
+              rsh::rsh_fir_connect("127.0.0.1", %dL, deterministic = TRUE)
+              c_first <- function(x) x * 3 + 1
+              run("first", c_first)
+              rsh::rsh_fir_connect("127.0.0.1", %dL, deterministic = TRUE)
+              c_second <- function(x) x * 3 + 1
+              run("second", c_second)
+              """
+                  .formatted(first.port(), second.port()));
+      var reports = reports(output);
+      var msg = "R output:\n" + output;
+      for (var key : List.of("first", "second")) {
+        assertEquals("TRUE", reports.get(key + "_ok"), msg);
+        assertEquals("\"optimized\"", reports.get(key + "_tier"), msg);
+      }
+      assertFalse(output.contains("Compile server failed to compile closure"), msg);
+    } finally {
+      first.stop();
+      second.stop();
+    }
+  }
+
   /// Run `cases` after [#CONNECTED_PRELUDE], and assert that each `check` of `keys` gave the
   /// expected values in the optimized tier. Removes the modules that the server made.
   private static void assertChecked(String cases, String... keys) throws Exception {
