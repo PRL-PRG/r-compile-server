@@ -714,14 +714,20 @@ public class ServerTests {
   }
 
   /// A client that already has the id of a module without stubs gets a fresh compile, under a new
-  /// id.
+  /// id. Another client that sends the request two times, under other names, gets both responses
+  /// from the cache.
   @Test
   void testCompileFirClosureCachedTwice() throws Exception {
     var request = addOneRequest().toBuilder().clearRecording().build();
-    var first = compileFirClosure(request, "a").getModule();
     var frontEnds = service.frontEnds();
-    assertEquals(first + "_1", compileFirClosure(request, "a").getModule());
-    assertEquals(frontEnds + 1, service.frontEnds());
+    var first = compileFirClosure(request, "a");
+    var second = compileFirClosure(request, "a");
+    assertEquals(first.getModule() + "_1", second.getModule());
+    assertEquals(frontEnds + 2, service.frontEnds());
+
+    assertEquals(first, compileFirClosure(request.toBuilder().setName("p").build(), "b"));
+    assertEquals(second, compileFirClosure(request.toBuilder().setName("q").build(), "b"));
+    assertEquals(frontEnds + 2, service.frontEnds());
   }
 
   /// A failed compile releases the id it claimed, so a retry gets the same id.

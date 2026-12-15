@@ -83,7 +83,8 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
 
   /// Responses of `CompileFirClosure` whose module has no stub, shared by all clients. Such a
   /// module's session never changes, since no stub can request a version, so a client that claims
-  /// the same id gets the same response. The value is empty for a module with stubs: each client
+  /// the same id for the same request gets the same response. The value is empty for a module with
+  // stubs: each client
   /// then compiles its own.
   private final Cache<ClosureKey, Optional<Messages.FirClosureResponse>> closures =
       CacheBuilder.newBuilder()
@@ -96,9 +97,10 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
 
   private static final long CLOSURE_CACHE_BYTES = 64L << 20;
 
-  /// What a `CompileFirClosure` response is compiled from: the request's [#requestDigest] and the
-  /// state of the headers.
-  private record ClosureKey(HashCode request, HashCode headers) {}
+  /// What a `CompileFirClosure` response is compiled from: the request's [#requestDigest], the
+  /// claimed module id (which names the C), and the state of the headers. The digest keeps two
+  /// requests whose ids collide apart.
+  private record ClosureKey(HashCode request, String id, HashCode headers) {}
 
   /// How many times the front end compiled a closure for `CompileFirClosure`.
   private final AtomicInteger frontEnds = new AtomicInteger();
@@ -472,15 +474,11 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     firModules.claim(request.getClient(), request.getLoadedList());
     var id = firModules.claimId(request.getClient(), base);
     try {
-      // A suffixed id gives other C names, so only the base id's response is shared.
-      if (!id.equals(base)) {
-        return compileFirClosure(request, id).response();
-      }
       var own = new AtomicReference<Messages.FirClosureResponse>();
       var cached =
           get(
               closures,
-              new ClosureKey(digest, RshCompiler.headersStamp()),
+              new ClosureKey(digest, id, RshCompiler.headersStamp()),
               () -> {
                 var compiled = compileFirClosure(request, id);
                 own.set(compiled.response());

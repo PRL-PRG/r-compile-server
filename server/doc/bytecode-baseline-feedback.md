@@ -182,8 +182,8 @@ feedback {
   shouldn't happen: the recorded values are all forced). So a polymorphic instruction contributes
   no type the optimizer can speculate on, which is the honest reading of a bitmap.
 - A `GETFUN`'s recorded function becomes callee feedback if the client named it (it's a compiled
-  closure, in an eval test) and the module has a function with that name. Any other callee is recorded like an
-  ambiguous callee (`-_`), which can't be speculated on either.
+  closure, in an eval test) and the module has a function with that name. Any other callee is
+  recorded like an ambiguous callee (`-_`), which can't be speculated on either.
 - `BRIFNOT` becomes constant feedback on the condition register: `=TRUE` if it only ever fell
   through, `=FALSE` if it only ever jumped, `=_` if both (which, like an ambiguous callee, can't be
   speculated on). This is what the interpreter records for an `if` too.

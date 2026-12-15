@@ -200,11 +200,11 @@ is the anonymous client.
 - The exception is a module without stubs (also in the functions it references). No stub can
   request a version of it, so its session never changes. `CompileService` keeps the responses of
   such modules in a second cache (at most 64 MiB). The key is the SHA-256 of the request fields
-  (all but `name` and `client`) and the headers' state, not the module id, so two requests never share a
-  response by a collision of ids. A client whose claimed id is the unsuffixed one gets the cached
-  response. A suffixed id has other C names, so it takes the normal path. The server registers no
-  session for a module without stubs, on either path: a stub request for the module answers
-  `NOT_FOUND`, which no stub sends.
+  (all but `name`, `client` and `loaded`), the claimed module id, and the headers' state. The id
+  is in the key because it names the C, so a suffixed id has its own entry. The digest is in the
+  key, so two requests never share a response by a collision of ids. The server registers no
+  session for a module without stubs: a stub request for the module answers `NOT_FOUND`, which
+  no stub sends.
   Concurrent misses wait for one front end. For a module with stubs, the cache keeps an empty
   entry, and each client compiles its own session. A `ClearCache` without hashes removes the
   entries. It doesn't cancel a front end in progress, which stores its (valid) response afterward.
@@ -433,8 +433,6 @@ of calls.
   module with stubs (a recording).
 - Two different requests can get the same id base, if their digests start with the same 16 hex
   digits (one in 2^64 per pair). Then the second gets a suffix, as for a repeat.
-- A client that connects to a new server keeps its old worker. If an answer of the old server
-  arrives after the new worker sent a request, `loaded` in that request misses the answer's id.
 - `loaded` grows with each module that the process receives, and every closure request sends it.
 - A process that R forks (for example with `parallel::mclapply`) keeps the client id of its
   parent. Two such processes share their sessions, so one of them can get an answer for what only
@@ -469,8 +467,9 @@ of calls.
   without stubs, else the module id and the object file. Its `reflection` method checks that a closure that
   reflects on its environment (`get`) returns plain R's values in the optimized tier. Its
   `secondServer` method connects one R process to two servers in turn, and checks that an equal
-  closure reaches the optimized tier on the second (with `loaded`, it gets a new id). It doesn't use `GNUR#rshInstance`, because enabling
-  GNU-R's JIT would change what the eval tests run.
+  closure under another name reaches the optimized tier on the second (with `loaded`, it gets a
+  new id). It doesn't use `GNUR#rshInstance`, because enabling GNU-R's JIT would change what the
+  eval tests run.
 - `StubThresholdTest` runs one example with the stub threshold 2, and checks that the run leaves
   fewer versions evaluated than with threshold 1.
 - `FallbackEquivalentVersionTest` checks [redundant versions](#redundant-versions): the answer for
@@ -487,7 +486,9 @@ of calls.
   client, which must hit the object cache. `testCompileFirClosureCached`,
   `testCompileFirClosureWithStubsNotCached` and `testCompileFirClosureCachedTwice` check the
   response cache: a hit runs no front end, no client gets a session for the module, a module
-  with stubs is never served from it, and a client that already has the id compiles again.
+  with stubs is never served from it, and a client that already has the id compiles again under
+  a suffixed id. Another client that sends the request two times gets both responses from the
+  cache.
   `testCompileFirClosureFailureReleasesId` checks that a failure releases only the new id.
   `testModuleIdsAcrossServerRuns` checks that another service gives the same id, a suffix for an
   id in `loaded`, and `NOT_FOUND` for a stub of the earlier run. `testCompileFirClosureNeedsClient`
