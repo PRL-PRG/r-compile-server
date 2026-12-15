@@ -217,7 +217,8 @@ class JitTieringTest {
   }
 
   /// A process that connects to a second server (a new run) gets a new module id for a closure
-  /// whose request is the same as one the first server answered: it sends the ids it loaded.
+  /// under another name whose request is the same as one the first server answered: it sends the
+  /// ids it loaded.
   @Test
   void secondServer() throws Exception {
     var first = new CompileServer(0);
@@ -233,20 +234,20 @@ class JitTieringTest {
               report <- compiler::cmpfun(function(key, value) {
                 cat("@", key, "=", paste(deparse(value), collapse = " "), "\\n", sep = "")
               })
-              run <- compiler::cmpfun(function(key, f) {
-                ok <- TRUE
-                for (i in seq_len(calls)) ok <- identical(f(i), i * 3 + 1) && ok
-                report(paste0(key, "_ok"), ok)
-                report(paste0(key, "_tier"), rsh::rsh_jit_tier(f))
-              })
               invisible(compiler::enableJIT(3))
               rsh::rsh_jit_enable(3L)
               rsh::rsh_fir_connect("127.0.0.1", %dL, deterministic = TRUE)
               c_first <- function(x) x * 3 + 1
-              run("first", c_first)
+              ok <- TRUE
+              for (i in seq_len(calls)) ok <- identical(c_first(i), i * 3 + 1) && ok
+              report("first_ok", ok)
+              report("first_tier", rsh::rsh_jit_tier(c_first))
               rsh::rsh_fir_connect("127.0.0.1", %dL, deterministic = TRUE)
               c_second <- function(x) x * 3 + 1
-              run("second", c_second)
+              ok <- TRUE
+              for (i in seq_len(calls)) ok <- identical(c_second(i), i * 3 + 1) && ok
+              report("second_ok", ok)
+              report("second_tier", rsh::rsh_jit_tier(c_second))
               """
                   .formatted(first.port(), second.port()));
       var reports = reports(output);

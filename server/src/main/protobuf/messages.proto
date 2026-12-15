@@ -88,7 +88,7 @@ message FirClosureResponse {
 message FirVersionRequest {
   string module = 1;// The module the stub is in, as named by the server in the stub
   uint32 stub = 2;// Which of the module's stubs this is
-  string client = 3;// As in `FirClosureRequest`
+  string client = 3;// As in `FirClosureRequest`, but empty for the anonymous client (test modules)
 }
 
 // What to load to replace the stub. Besides the requested version, it may replace other stubs and

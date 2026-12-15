@@ -421,7 +421,8 @@ of calls.
   parameter only through a plain `GETVAR`. A parameter that the closure reads only as an index
   (`x[k]`) gets no specialized version.
 - The server never removes a module from `FirModules`. It also keeps every id that it gave to
-  each client (`FirModules#claimId`), except the ids of failed compiles.
+  each client (`FirModules#claimId`), except the ids of failed compiles, and the `loaded` ids of
+  each request.
 - Two clients share an object file or a response only if they send byte-identical requests
   (apart from `name`, `client` and `loaded`). The
   request has the serialized closure with its environment: a closure in the global environment
