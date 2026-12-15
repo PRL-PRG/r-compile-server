@@ -12,7 +12,8 @@ The client does not translate what the JIT recorded. It sends the *raw recording
 The server translates it into feedback for the module
 ([`BcRecordingFeedback`](../src/main/java/org/prlprg/bc2fir/BcRecordingFeedback.java)). The client
 knows one thing that the server cannot compute: which FIŘ function a recorded callee is. So the
-client names the callees in the recording.
+eval tests' recordings name the callees. The JIT's recordings do not (see
+[The raw recording](#the-raw-recording)).
 
 This document describes what the JIT records, the raw recording, the map the server uses to
 translate it, and what the translation does and doesn't preserve.
@@ -80,6 +81,9 @@ list(
   `GETFUN` pushed (`Fir_FunctionData.name`), if that function is a compiled FIŘ closure. Each other
   element is `NULL`: a builtin, a closure that isn't compiled, more than one function, or a
   `GETFUN` that never ran. The server can't identify these functions.
+- The client's JIT tiers make every element `NULL` (`callee_names` is false). Each of their
+  modules names its root function `closure`, and a compiled callee is in another module. So a
+  callee name would only match the root by mistake.
 - Without rcp, the bytecode runs in GNU-R's interpreter, which records nothing. Then there is no
   recording (`NULL`).
 
@@ -178,7 +182,7 @@ feedback {
   shouldn't happen: the recorded values are all forced). So a polymorphic instruction contributes
   no type the optimizer can speculate on, which is the honest reading of a bitmap.
 - A `GETFUN`'s recorded function becomes callee feedback if the client named it (it's a compiled
-  closure) and the module has a function with that name. Any other callee is recorded like an
+  closure, in an eval test) and the module has a function with that name. Any other callee is recorded like an
   ambiguous callee (`-_`), which can't be speculated on either.
 - `BRIFNOT` becomes constant feedback on the condition register: `=TRUE` if it only ever fell
   through, `=FALSE` if it only ever jumped, `=_` if both (which, like an ambiguous callee, can't be

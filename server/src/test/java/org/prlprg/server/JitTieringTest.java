@@ -285,7 +285,8 @@ class JitTieringTest {
               entry.session().module().localFunctions().stream()
                   .map(fn -> fn.name().name())
                   .toList();
-          assertTrue(names.contains("f"), "No function named `f` in the module: " + names);
+          assertTrue(
+              names.contains(CompileService.ROOT), "No root function in the module: " + names);
         }
       }
     } finally {

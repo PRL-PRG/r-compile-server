@@ -2313,7 +2313,7 @@ static SEXP Fir_named_list(int length, char const *const *names) {
   return list;
 }
 
-SEXP Fir_bc_baseline_recording(SEXP pool, int calls) {
+SEXP Fir_bc_baseline_recording(SEXP pool, int calls, bool callee_names) {
   SEXP (*export_recording)(SEXP) = Fir_rcp()->export_recording;
   // Without the copy-and-patch JIT, the bytecode runs in GNU-R's interpreter, which records
   // nothing. With it, the code is only compiled (with recording) once it runs.
@@ -2330,7 +2330,7 @@ SEXP Fir_bc_baseline_recording(SEXP pool, int calls) {
   // `GETFUN`'s recorded function becomes the FIŘ function name of a compiled closure, or `NULL`
   // for anything else: the server can't tell what any other function is.
   SEXP callees = PROTECT(Rf_allocVector(VECSXP, XLENGTH(consts)));
-  for (R_xlen_t i = 0; i < XLENGTH(consts); i++) {
+  for (R_xlen_t i = 0; callee_names && i < XLENGTH(consts); i++) {
     Fir_FunctionData *data = NULL;
     if (Fir_is_compiled_closure(VECTOR_ELT(consts, i), &data)) {
       SET_VECTOR_ELT(callees, i, Rf_mkString(data->name));
@@ -2368,7 +2368,8 @@ SEXP Fir_serialized_feedback(SEXP pool) {
 
     SEXP calls = VECTOR_ELT(baseline_pool, FIR_BC_BASELINE_CALLS);
     SEXP recording = PROTECT(Fir_bc_baseline_recording(
-        baseline_pool, TYPEOF(calls) == INTSXP && XLENGTH(calls) == 1 ? INTEGER(calls)[0] : 0));
+        baseline_pool, TYPEOF(calls) == INTSXP && XLENGTH(calls) == 1 ? INTEGER(calls)[0] : 0,
+        true));
     if (recording == R_NilValue) {
       UNPROTECT(1);
       continue;

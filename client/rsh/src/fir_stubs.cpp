@@ -456,7 +456,9 @@ void request_closure(SEXP fun, SEXP call, SEXP state, int calls_in_baseline) {
   message.set_cc_opt(3);
   message.set_client(client_id());
 
-  SEXP recording = PROTECT(Fir_bc_baseline_recording(state, calls_in_baseline));
+  // No callee names: every module's root has the same name, and a compiled callee is in another
+  // module.
+  SEXP recording = PROTECT(Fir_bc_baseline_recording(state, calls_in_baseline, false));
   if (recording != R_NilValue) {
     auto recording_bytes = rsh::serialize(recording);
     message.set_recording(recording_bytes.data(), recording_bytes.size());

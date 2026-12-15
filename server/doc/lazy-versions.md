@@ -172,7 +172,7 @@ empty id is the anonymous client.
 - `FirModules` keys each session by the client and the module id. A session records what one
   client has, so two clients never share a session. A module that is registered for the anonymous
   client (as the test JVM does with `FirModules#freshId`, ids `m<n>`) is visible to every client.
-- The module id of `CompileFirClosure` is a hash of the request fields (all but `client`) and a
+- The module id of `CompileFirClosure` is a hash of the request fields (all but `name` and `client`) and a
   random salt of the server run (`h` and 16 hex digits, `CompileService#moduleIdBase`). If the
   client already has that id, `FirModules#claimId` appends a counter (`_1`, `_2`, ...). Thus an id
   is unique for each client, and two clients that send the same closure to one server run get the
@@ -194,7 +194,7 @@ empty id is the anonymous client.
 - The exception is a module without stubs (also in the functions it references). No stub can
   request a version of it, so its session never changes. `CompileService` keeps the responses of
   such modules in a second cache (at most 64 MiB). The key is the SHA-256 of the request fields
-  (all but `client`) and the headers' state, not the module id, so two requests never share a
+  (all but `name` and `client`) and the headers' state, not the module id, so two requests never share a
   response by a collision of ids. A client whose claimed id is the unsuffixed one gets the cached
   response. A suffixed id has other C names, so it takes the normal path. The server registers no
   session for a module without stubs, on either path: a stub request for the module answers
@@ -333,8 +333,10 @@ The request (`FirClosureRequest`, `proto/messages.proto`) holds:
 
 - `closure`: the closure with its bytecode body and its environment, serialized with R's
   serialization;
-- `name`: the name of the closure's FIŘ function (the `name` option of `rsh_cmpfun`, else the
-  function's name in the call, else `f`);
+- `name`: the closure's name (the `name` option of `rsh_cmpfun`, else the function's name in the
+  call), only for the server's logs and errors. The module's root function is always `closure`
+  (`CompileService#ROOT`), so the name doesn't change the module. The log "Compiled closure
+  <name> into module <id>" is the only link from a C name to the R name;
 - `recording`: the raw recording of the baseline (see
   [bytecode-baseline-feedback.md](bytecode-baseline-feedback.md#the-raw-recording)), absent
   without rcp;

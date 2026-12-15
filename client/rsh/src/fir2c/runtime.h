@@ -294,8 +294,9 @@ enum {
 SEXP Fir_bc_baseline_code(SEXP pool);
 /// What the copy-and-patch JIT recorded for the code in `pool` (see `Fir_bc_baseline_code`),
 /// with `calls` as the number of calls: the list `server/doc/bytecode-baseline-feedback.md`
-/// describes. `R_NilValue` if rcp isn't available or the code wasn't compiled yet.
-SEXP Fir_bc_baseline_recording(SEXP pool, int calls);
+/// describes, with every callee `NULL` unless `callee_names`. `R_NilValue` if rcp isn't available
+/// or the code wasn't compiled yet.
+SEXP Fir_bc_baseline_recording(SEXP pool, int calls, bool callee_names);
 /// The recordings (`Fir_bc_baseline_recording`) of every bytecode baseline whose constant pool is
 /// reachable from `pool` (a module's constant pool, i.e. the one its main function was
 /// initialized with), as a list of `list(function = <FIŘ function name>, <recording...>)`.

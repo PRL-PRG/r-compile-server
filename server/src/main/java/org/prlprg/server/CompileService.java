@@ -438,14 +438,11 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     }
   }
 
-  /// A hash of the fields of `request` that the module's code depends on: all but `client`.
+  /// A hash of the fields of `request` that the module's code depends on: all but `name` and
+  /// `client`.
   static HashCode requestDigest(Messages.FirClosureRequest request) {
     var hasher = Hashing.sha256().newHasher();
-    for (var bytes :
-        List.of(
-            request.getClosure(),
-            request.getRecording(),
-            ByteString.copyFromUtf8(request.getName()))) {
+    for (var bytes : List.of(request.getClosure(), request.getRecording())) {
       hasher.putInt(bytes.size()).putBytes(bytes.asReadOnlyByteBuffer());
     }
     return hasher
@@ -500,6 +497,10 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     }
   }
 
+  /// The name of the root function of every `CompileFirClosure` module, so that the closure's name
+  /// doesn't change the module.
+  static final String ROOT = "closure";
+
   /// A response of `CompileFirClosure`, and whether its module has stubs.
   private record CompiledClosure(Messages.FirClosureResponse response, boolean hasStubs) {}
 
@@ -512,12 +513,10 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     if (!(RDSReader.readByteString(rSession, request.getClosure()) instanceof CloSXP closure)) {
       throw new IllegalArgumentException("Not a closure");
     }
-    var name = request.getName().isEmpty() ? "f" : request.getName();
-
     // The client's bytecode, not recompiled: the recording's offsets index it.
     var module = new Module();
     var bytecodes = new ModuleBcOriginMap();
-    var function = BC2FirClosureCompiler.compile(rSession, module, name, closure, bytecodes);
+    var function = BC2FirClosureCompiler.compile(rSession, module, ROOT, closure, bytecodes);
 
     var recording =
         request.hasRecording()
@@ -526,7 +525,7 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
                 bytecodes,
                 List.of(
                     new BcRecordingFeedback.Recording(
-                        name, (VecSXP) RDSReader.readByteString(rSession, request.getRecording()))))
+                        ROOT, (VecSXP) RDSReader.readByteString(rSession, request.getRecording()))))
             : null;
     var feedback = recording == null ? new MockModuleFeedback(module) : recording;
     // The JIT records neither `[` results nor subassign growth.
@@ -565,7 +564,14 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     if (stubs > 0) {
       firModules.register(request.getClient(), fir2cSession, request.getCcOpt(), false);
     }
-    logger.info("Compiled closure " + name + " into module " + id + " with " + stubs + " stubs");
+    logger.info(
+        "Compiled closure "
+            + request.getName()
+            + " into module "
+            + id
+            + " with "
+            + stubs
+            + " stubs");
     return new CompiledClosure(response, stubs > 0);
   }
 

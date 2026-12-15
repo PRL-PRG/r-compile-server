@@ -61,7 +61,7 @@ message FunctionRequest {
 // whose versions dispatch on the argument types (see `server/doc/lazy-versions.md`).
 message FirClosureRequest {
   bytes closure = 1;// The closure (RDS) with its bytecode body, which the recording's offsets index
-  string name = 2;// The closure's name, which names the module's function
+  string name = 2;// The closure's name, only for the server's logs and errors
   // What the copy-and-patch JIT recorded while the bytecode ran (RDS, see
   // `server/doc/bytecode-baseline-feedback.md`). Absent if it recorded nothing.
   optional bytes recording = 3;

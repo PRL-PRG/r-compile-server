@@ -373,13 +373,14 @@ public class ServerTests {
     var entry =
         Objects.requireNonNull(firModules.get("", response.getModule()), "module registered");
     assertFalse(response.getCode().isEmpty(), "an object file");
-    assertEquals("Fir_" + response.getModule() + "_fun_init_addOne", response.getInit());
-    assertEquals("Fir_" + response.getModule() + "_fun_from_r_addOne", response.getFromR());
+    assertEquals("Fir_" + response.getModule() + "_fun_init_closure", response.getInit());
+    assertEquals("Fir_" + response.getModule() + "_fun_from_r_closure", response.getFromR());
 
     // `CopyBaseline`'s copy is evaluated, and there is a version for the recorded parameter type,
     // which is a stub until the client calls it.
     var session = entry.session();
-    var function = Objects.requireNonNull(session.module().localFunction(Variable.named("addOne")));
+    var function =
+        Objects.requireNonNull(session.module().localFunction(Variable.named(CompileService.ROOT)));
     assertTrue(
         function.versions().stream().anyMatch(v -> v != function.baseline() && v.isEvaluated()),
         () -> "the baseline's copy must be compiled, not a stub: " + function.versions());
@@ -535,6 +536,22 @@ public class ServerTests {
                         .setStub(0)
                         .build()));
     assertEquals(Status.Code.NOT_FOUND, unknown.getStatus().getCode());
+  }
+
+  /// The closure's name doesn't change the module: a second client that sends the closure under
+  /// another name gets the cached response (without stubs) or object file (with stubs).
+  @Test
+  void testCompileFirClosureIgnoresName() throws Exception {
+    for (var request :
+        List.of(addOneRequest().toBuilder().clearRecording().build(), addOneRequest())) {
+      var frontEnds = service.frontEnds();
+      var first = compileFirClosure(request, "a");
+      var loads = service.objectCacheStats().loadCount();
+      var second = compileFirClosure(request.toBuilder().setName("other").build(), "b");
+      assertEquals(first, second);
+      assertEquals(loads, service.objectCacheStats().loadCount(), "no second C compile");
+      assertEquals(frontEnds + (request.hasRecording() ? 2 : 1), service.frontEnds());
+    }
   }
 
   /// A request's result doesn't depend on what the server compiled before: a closure that other
