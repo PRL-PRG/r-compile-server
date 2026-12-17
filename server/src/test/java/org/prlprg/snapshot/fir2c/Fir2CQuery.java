@@ -163,7 +163,7 @@ public record Fir2CQuery(
             R.getSession(),
             BC2FirUtils.bytecodes(firModule),
             ImmutableSet.copyOf(options));
-    server.firModules().register(session, isOptimized ? 3 : 0, isStats);
+    server.firModules().register("", session, isOptimized ? 3 : 0, isStats);
     var compiled = compile(session, firMainFn);
     SESSIONS.put(compiled, session);
     return compiled;

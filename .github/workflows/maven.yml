@@ -95,10 +95,12 @@ jobs:
           cache: maven
       - name: Set up GNU-R
         uses: ./.github/actions/setup-gnur
-      # `test` and `verify` run the tests.
+      # `test` and `verify` run the tests. This job's local Maven repository becomes the cache of the
+      # Linux test jobs, so it runs `verify`, which also resolves the plugins only `verify` runs
+      # (Spotless and its formatters).
       - name: Build artifact
         working-directory: server
-        run: ./mvnw --batch-mode --update-snapshots -DskipTests package
+        run: ./mvnw --batch-mode --update-snapshots -DskipTests verify
       - name: Upload snapshot as artifact
         uses: actions/upload-artifact@v4
         with:

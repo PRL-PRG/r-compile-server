@@ -102,6 +102,13 @@
       <artifactId>junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- Surefire resolves its JUnit Platform provider and launcher only when it runs tests. Declare
+         them, so a build with `-DskipTests` (CI's Maven cache) downloads them too. -->
+    <dependency>
+      <groupId>org.junit.platform</groupId>
+      <artifactId>junit-platform-launcher</artifactId>
+      <scope>test</scope>
+    </dependency>
     <!-- Truth assertions, unit tests -->
     <dependency>
       <groupId>com.google.truth</groupId>
@@ -310,6 +317,13 @@
             <usePhrasedTestCaseMethodName>true</usePhrasedTestCaseMethodName>
           </statelessTestsetReporter>
         </configuration>
+        <dependencies>
+          <dependency>
+            <groupId>org.apache.maven.surefire</groupId>
+            <artifactId>surefire-junit-platform</artifactId>
+            <version>3.5.5</version>
+          </dependency>
+        </dependencies>
         <!-- automatically runs on `test` (and `verify` because `verify` invokes `test`) -->
       </plugin>
       <!-- integration tests -->

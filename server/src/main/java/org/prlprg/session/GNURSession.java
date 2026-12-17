@@ -75,6 +75,7 @@ class DummySession implements RSession {
   }
 }
 
+/// Thread-safe: the compile server's requests share one session.
 public class GNURSession implements RSession {
   private final URI cranMirror;
   private final RVersion RVersion;
@@ -104,6 +105,10 @@ public class GNURSession implements RSession {
     RLibraries = Arrays.asList(RDir.resolve("library"), r_libraries);
   }
 
+  public RVersion rVersion() {
+    return RVersion;
+  }
+
   private @Nullable Path resolvePaths(String name) {
     for (var p : RLibraries) {
       var pkgPath = p.resolve(name);
@@ -115,8 +120,20 @@ public class GNURSession implements RSession {
     return null;
   }
 
+  /// Load the package's namespace.
+  ///
+  /// @throws PackageLoadException If it fails. The namespace isn't registered then, so a later
+  /// request tries again.
+  public synchronized void loadPackage(String name, String version) {
+    try {
+      loadPackageNamespace(name, version);
+    } catch (RuntimeException e) {
+      throw new PackageLoadException(name, version, e);
+    }
+  }
+
   // We should also handle installation of a package from a GitHub repo?
-  public void loadPackage(String name, String version) {
+  private void loadPackageNamespace(String name, String version) {
     var pkgDir = resolvePaths(name);
     if (pkgDir == null) {
       installPackage(name);
@@ -144,16 +161,31 @@ public class GNURSession implements RSession {
     }
 
     // Bootstrap the namespace
+    var created = !namespaces.containsKey(name + version);
     prepareNamespace(name, version);
 
-    // Load the package
+    // A package without R code (such as `datasets`) has no `R/<name>` file, so its namespace has
+    // no bindings. This is GNU-R's test (`loadNamespace`): a package with the file and without its
+    // package database is a broken install, and fails below.
+    if (!pkgDir.resolve("R").resolve(name).toFile().isFile()) {
+      return;
+    }
+
+    // Load the package. If it fails, remove the namespace it registered, so that no request gets
+    // it without bindings and a later request tries again.
+    var loaded = false;
     try {
       // getParent() because we add the name of the package to the path in readPackageDatabase
       var bindings = readPackageDatabase(this, pkgDir.getParent(), name);
       var ns = namespaces.get(name + version);
       ns.setBindings(bindings);
+      loaded = true;
     } catch (IOException e) {
       throw new RuntimeException(e);
+    } finally {
+      if (!loaded && created) {
+        namespaces.remove(name + version);
+      }
     }
   }
 
@@ -214,7 +246,7 @@ public class GNURSession implements RSession {
   }
 
   /** Load base from the given installed R version */
-  public void loadBase() {
+  public synchronized void loadBase() {
     var session = new DummySession();
     var baseLibPath = RDir.resolve("library");
     try {
@@ -239,7 +271,7 @@ public class GNURSession implements RSession {
   }
 
   @Override
-  public NamespaceEnvSXP baseNamespace() {
+  public synchronized NamespaceEnvSXP baseNamespace() {
     if (baseNamespace == null) {
       loadBase();
     }
@@ -247,7 +279,7 @@ public class GNURSession implements RSession {
   }
 
   @Override
-  public BaseEnvSXP baseEnv() {
+  public synchronized BaseEnvSXP baseEnv() {
     if (baseEnv == null) {
       loadBase();
     }
@@ -255,7 +287,7 @@ public class GNURSession implements RSession {
   }
 
   @Override
-  public GlobalEnvSXP globalEnv() {
+  public synchronized GlobalEnvSXP globalEnv() {
     if (globalEnv == null) {
       loadBase();
     }
@@ -366,7 +398,7 @@ public class GNURSession implements RSession {
   }
 
   @Override
-  public NamespaceEnvSXP getNamespace(String name, String version) {
+  public synchronized NamespaceEnvSXP getNamespace(String name, String version) {
     if (name.equals("base")) {
       return baseNamespace();
     }

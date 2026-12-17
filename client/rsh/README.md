@@ -44,11 +44,12 @@ and, once it's loaded, the optimized body. With N the threshold, the closure:
 3. after call 2N, if connected, sends the closure (with its bytecode body and its environment),
    its name and what the baseline recorded to the server (`CompileFirClosure`), which compiles it
    to a FIŘ module. The name is the `name` option of `rsh_cmpfun`, else the function's name in the
-   call, else `f`. Later calls check for the answer (in `deterministic` mode, call 2N+1 waits for
-   it). Once the module is loaded, the closure's body becomes an external pointer (`Rsh_CodeTag`)
-   to the module's from-R function, which GNU-R calls directly ("optimized"). If the server fails,
-   or loading its answer does, the closure runs the baseline from then on and doesn't ask again
-   ("baseline").
+   call, else `f`; the server uses it only in its logs and errors. The request also has the ids of
+   all modules the process received, so that no server gives one of them again. Later calls
+   check for the answer (in `deterministic` mode, call 2N+1 waits for it). Once the module is
+   loaded, the closure's body becomes an external pointer (`Rsh_CodeTag`) to the module's from-R
+   function, which GNU-R calls directly ("optimized"). If the server fails, or loading its answer
+   does, the closure runs the baseline from then on and doesn't ask again ("baseline").
 
 `rsh_jit_tier(f)` returns "baseline" once `f` ran N calls, i.e. when its next call runs the
 baseline. See `../../server/doc/lazy-versions.md` for what the server does with the request.

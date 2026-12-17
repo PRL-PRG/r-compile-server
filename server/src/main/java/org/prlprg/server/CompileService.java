@@ -1,16 +1,28 @@
 package org.prlprg.server;
 
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
+import com.google.common.cache.CacheStats;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.hash.HashCode;
+import com.google.common.hash.Hashing;
+import com.google.common.util.concurrent.UncheckedExecutionException;
 import com.google.protobuf.ByteString;
 import io.grpc.Status;
 import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jspecify.annotations.Nullable;
@@ -37,7 +49,6 @@ import org.prlprg.service.RshCompiler;
 import org.prlprg.service.RshCompiler.RuntimeVariant;
 import org.prlprg.session.GNURSession;
 import org.prlprg.sexp.CloSXP;
-import org.prlprg.sexp.SEXP;
 import org.prlprg.sexp.SEXPs;
 import org.prlprg.sexp.VecSXP;
 import org.prlprg.util.Pair;
@@ -51,14 +62,52 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
 
   private final FirModules firModules;
 
-  // Cache for byte-code, only for functions. We keep the already serialized code in the cache
-  // not the Bc (or BcCodeSXP)
-  // Key is (hash, optimisationLevel)
-  private final HashMap<Pair<Long, BcOptLevel>, Pair<Bc, ByteString>> bcCache = new HashMap<>();
-  // Cache for native code.
-  // Key is (hash, bcOpt, ccOpt)
-  private final HashMap<Triple<Long, BcOptLevel, Integer>, NativeClosure> nativeCache =
-      new HashMap<>();
+  // Caches of the `Compile` RPC, shared by all clients. The bytecode cache keeps its serialization
+  // too. Keys are (hash, bcOpt) and (hash, bcOpt, ccOpt).
+  private final Map<Pair<Long, BcOptLevel>, Pair<Bc, ByteString>> bcCache =
+      new ConcurrentHashMap<>();
+  private final Map<Triple<Long, BcOptLevel, Integer>, NativeClosure> nativeCache =
+      new ConcurrentHashMap<>();
+
+  /// Object files by the C they're compiled from, shared by all clients. Two clients that send the
+  /// same closure get the same C, since the module id is derived from the request
+  /// ([#moduleIdBase]) and the compiler is deterministic.
+  private final Cache<ObjectKey, byte[]> objects =
+      CacheBuilder.newBuilder()
+          .maximumWeight(OBJECT_CACHE_BYTES)
+          .weigher((ObjectKey _, byte[] code) -> code.length)
+          .recordStats()
+          .build();
+
+  private static final long OBJECT_CACHE_BYTES = 64L << 20;
+
+  /// Responses of `CompileFirClosure` whose module has no stub, shared by all clients. Such a
+  /// module's session never changes, since no stub can request a version, so a client that claims
+  /// the same id for the same request gets the same response. The value is empty for a module with
+  /// stubs: each client then compiles its own.
+  private final Cache<ClosureKey, Optional<Messages.FirClosureResponse>> closures =
+      CacheBuilder.newBuilder()
+          .maximumWeight(CLOSURE_CACHE_BYTES)
+          .weigher(
+              (ClosureKey _, Optional<Messages.FirClosureResponse> response) ->
+                  64 + response.map(Messages.FirClosureResponse::getSerializedSize).orElse(0))
+          .recordStats()
+          .build();
+
+  private static final long CLOSURE_CACHE_BYTES = 64L << 20;
+
+  /// What a `CompileFirClosure` response is compiled from: the request's [#requestDigest], the
+  /// claimed module id (which names the C), and the state of the headers. The digest keeps two
+  /// requests whose ids collide apart.
+  private record ClosureKey(HashCode request, String id, HashCode headers) {}
+
+  /// How many times the front end compiled a closure for `CompileFirClosure`.
+  private final AtomicInteger frontEnds = new AtomicInteger();
+
+  /// What an object file is compiled from: the hash of the C, the state of the headers it can
+  /// include ([RshCompiler#headersStamp()]), and the compiler options.
+  private record ObjectKey(
+      HashCode code, HashCode headers, int ccOpt, RuntimeVariant variant, boolean versionStats) {}
 
   CompileService() {
     this(new FirModules());
@@ -71,6 +120,26 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
   /// The FIŘ modules whose stubs' requests this serves.
   FirModules firModules() {
     return firModules;
+  }
+
+  /// The statistics of the object file cache.
+  CacheStats objectCacheStats() {
+    return objects.stats();
+  }
+
+  /// The statistics of the cache of `CompileFirClosure` responses.
+  CacheStats closureCacheStats() {
+    return closures.stats();
+  }
+
+  /// How many times the front end compiled a closure for `CompileFirClosure`.
+  int frontEnds() {
+    return frontEnds.get();
+  }
+
+  /// Empty the cache of `CompileFirClosure` responses.
+  void clearClosureCache() {
+    closures.invalidateAll();
   }
 
   private static String genSymbol(Messages.Function function) {
@@ -120,143 +189,99 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
       logger.info("This closure will not be cached and no lookups in the cache will be performed.");
     }
 
-    // Compile the code and build response
-    Messages.CompileResponse.Builder response = Messages.CompileResponse.newBuilder();
-    response.setTier(tier);
-    response.setHash(function.getHash());
-
-    // Cache requests
-    @Nullable NativeClosure ccCached = null;
-    @Nullable Pair<Bc, ByteString> bcCached = null;
-    @Nullable Bc bc = null;
-    var nativeKey = Triple.of(function.getHash(), bcOpt, ccOpt);
-    var bcKey = Pair.of(function.getHash(), bcOpt);
-
-    if (!request.getNoCache()) {
-      if (tier.equals(Messages.Tier.OPTIMIZED)) {
-        ccCached = nativeCache.get(nativeKey);
-        if (ccCached != null) {
-          logger.info("Found " + function.getName() + " in native cache. No recompilation.");
-          response.setCode(ccCached.code());
-          response.setConstants(ccCached.constantPool());
-        }
-      }
-
-      // We also have a look whether we have a cached bytecode for the native compilation
-
-      if (tier.equals((Messages.Tier.BASELINE)) || ccCached == null) {
-        bcCached = bcCache.get(bcKey);
-        if (bcCached != null) {
-          logger.info("Found " + function.getName() + " in bytecode cache. No recompilation.");
-          response.setCode(bcCached.second());
-        }
-      }
-    }
-
-    // If we found something in the bc cache but not native, we compile to native
-    // If we found something in the native cache, we just go finish the response
-    // If nothing was found in the cache, we compile the function to bytecode, then to native
-
-    // Compile the body if we have it
     if (!function.hasBody()) {
-      logger.info(
-          "No body sent with the request for function " + function.getName() + ". Cannot compile.");
+      // TODO: send a request to the client to get the body
       responseObserver.onError(
           Status.INVALID_ARGUMENT
               .withDescription("No body sent with the request for function " + function.getName())
               .asRuntimeException());
-      // TODO: send a request to the client to get the body
-    } else {
-      if ((tier.equals(Messages.Tier.BASELINE) && bcCached == null)
-          || (tier.equals(Messages.Tier.OPTIMIZED) && ccCached == null)) {
-        logger.info(
-            "Compile function "
-                + function.getName()
-                + " to bytecode with optimisation level "
-                + bcOpt
-                + ": not found in cache.");
-        try {
-          var bcRes = compileBcClosure(function.getBody(), bcOpt);
-          ByteString serializedBc = null;
-          if (bcRes.isEmpty()) {
-            logger.warning(
-                "Empty bytecode for function "
-                    + function.getName()
-                    + ". Not caching and returning the original body.");
-            // We will keep the code field empty
-          } else {
-            bc = bcRes.get();
-            if (!request.getNoCache()) { // We do not cache if the client does not want to
-              serializedBc = RDSWriter.writeByteString(SEXPs.bcode(bc));
-              response.setCode(serializedBc);
-              bcCached = Pair.of(bc, serializedBc); // potentially used for the native
-              // compilation also
-              // Add it to the cache
-              bcCache.put(bcKey, bcCached);
-            }
-          }
-        } catch (Exception e) {
-          // See
-          // https://github.com/grpc/grpc-java/blob/master/examples/src/main/java/io/grpc/examples/errorhandling/DetailErrorSample.java
-          // We could have more details using that:
-          // https://github.com/grpc/grpc-java/blob/master/examples/src/main/java/io/grpc/examples/errordetails/ErrorDetailsExample.java
-          responseObserver.onError(
-              Status.INTERNAL
-                  .withDescription(
-                      "Cannot bytecode compile function "
-                          + function.getName()
-                          + " ; "
-                          + e.getMessage())
-                  .asRuntimeException());
-        }
-      }
-      if (tier.equals(Messages.Tier.OPTIMIZED) && ccCached == null) { // OPTIMIZED tier => native
-        logger.info(
-            "Compile function "
-                + function.getName()
-                + " with optimisation level "
-                + bcOpt
-                + " and native level "
-                + ccOpt
-                + ": not found in cache.");
-        // At this point, we have already the bytecode, whether we got it from the cache or we
-        // compiled it
-        try {
-          assert bc != null;
-          // Name should be fully decided by the client?
-          var name = genSymbol(function);
-          var module = BC2CCompiler.compile(bc, name, false);
-          var res = compileObject(module.code(), "bc2c", ccOpt, RuntimeVariant.DIRECT_BC2C, false);
-          var serializedConstantPool = RDSWriter.writeByteString(module.constantPool());
-
-          ccCached = new NativeClosure(ByteString.copyFrom(res), name, serializedConstantPool);
-
-          if (!request.getNoCache()) {
-            nativeCache.put(nativeKey, ccCached);
-          }
-          response.setCode(ccCached.code());
-          response.setConstants(ccCached.constantPool());
-        } catch (Exception e) {
-          var msg = e.getMessage();
-          responseObserver.onError(
-              Status.INTERNAL
-                  .withDescription(
-                      "Cannot native compile function "
-                          + function.getName()
-                          + " ; "
-                          // we truncate the message, as it can get quite big with compilation
-                          // errors, and anyway, gRPC has a max header size of 8KB
-                          + msg.substring(0, Math.min(msg.length(), 7000)))
-                  .asRuntimeException());
-        }
-      }
+      return;
     }
 
-    // Send the response
-    var res = response.build();
-    responseObserver.onNext(res);
-    logger.info("Response size : " + res.getSerializedSize());
+    Messages.CompileResponse response;
+    try {
+      response = compile(function, tier, bcOpt, ccOpt, !request.getNoCache());
+    } catch (Exception e) {
+      logger.log(Level.WARNING, "Failed to compile function " + function.getName(), e);
+      var msg = String.valueOf(e.getMessage());
+      responseObserver.onError(
+          Status.INTERNAL
+              .withDescription(
+                  "Cannot compile function "
+                      + function.getName()
+                      + " at tier "
+                      + tier
+                      + "; "
+                      // gRPC has a max header size of 8KB
+                      + msg.substring(0, Math.min(msg.length(), 7000)))
+              .asRuntimeException());
+      return;
+    }
+
+    responseObserver.onNext(response);
+    logger.info("Response size : " + response.getSerializedSize());
     responseObserver.onCompleted();
+  }
+
+  /// Compile `function` to bytecode (`BASELINE`) or to native code (`OPTIMIZED`), from the caches
+  /// if `useCache`.
+  private Messages.CompileResponse compile(
+      Messages.Function function, Messages.Tier tier, BcOptLevel bcOpt, int ccOpt, boolean useCache)
+      throws Exception {
+    var response = Messages.CompileResponse.newBuilder().setTier(tier).setHash(function.getHash());
+    if (tier != Messages.Tier.OPTIMIZED) {
+      var bc = bytecode(function, bcOpt, useCache);
+      // Without bytecode, the code field stays empty.
+      return bc == null ? response.build() : response.setCode(bc.second()).build();
+    }
+
+    var nativeKey = Triple.of(function.getHash(), bcOpt, ccOpt);
+    var cached = useCache ? nativeCache.get(nativeKey) : null;
+    if (cached == null) {
+      var bc = bytecode(function, bcOpt, useCache);
+      if (bc == null) {
+        throw new IllegalArgumentException("The function has no bytecode to compile");
+      }
+      // Name should be fully decided by the client?
+      var name = genSymbol(function);
+      var module = BC2CCompiler.compile(bc.first(), name, false);
+      var code =
+          useCache
+              ? compileObject(module.code(), "bc2c", ccOpt, RuntimeVariant.DIRECT_BC2C, false)
+              : compileObject(
+                  module.code().toString(), "bc2c", ccOpt, RuntimeVariant.DIRECT_BC2C, false);
+      cached =
+          new NativeClosure(
+              ByteString.copyFrom(code), name, RDSWriter.writeByteString(module.constantPool()));
+      if (useCache) {
+        nativeCache.put(nativeKey, cached);
+      }
+    } else {
+      logger.info("Found " + function.getName() + " in native cache. No recompilation.");
+    }
+    return response.setCode(cached.code()).setConstants(cached.constantPool()).build();
+  }
+
+  /// `function`'s bytecode and its serialization, from the cache if `useCache`, or `null` if it
+  /// has none.
+  private @Nullable Pair<Bc, ByteString> bytecode(
+      Messages.Function function, BcOptLevel bcOpt, boolean useCache) throws IOException {
+    var key = Pair.of(function.getHash(), bcOpt);
+    var cached = useCache ? bcCache.get(key) : null;
+    if (cached != null) {
+      logger.info("Found " + function.getName() + " in bytecode cache. No recompilation.");
+      return cached;
+    }
+    var bc = compileBcClosure(function.getBody(), bcOpt);
+    if (bc.isEmpty()) {
+      logger.warning("Empty bytecode for function " + function.getName() + ". Not caching.");
+      return null;
+    }
+    cached = Pair.of(bc.get(), RDSWriter.writeByteString(SEXPs.bcode(bc.get())));
+    if (useCache) {
+      bcCache.put(key, cached);
+    }
+    return cached;
   }
 
   /// Compile the version a stub stands for (see `server/doc/lazy-versions.md`).
@@ -267,11 +292,12 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
   public void compileFirVersion(
       Messages.FirVersionRequest request,
       StreamObserver<Messages.FirVersionResponse> responseObserver) {
-    var entry = firModules.get(request.getModule());
+    var entry = firModules.get(request.getClient(), request.getModule());
     if (entry == null) {
       responseObserver.onError(
           Status.NOT_FOUND
-              .withDescription("No FIR module registered as " + request.getModule())
+              .withDescription(
+                  "No FIR module registered as " + request.getModule() + " for this client")
               .asRuntimeException());
       return;
     }
@@ -332,6 +358,14 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
   public void compileFirClosure(
       Messages.FirClosureRequest request,
       StreamObserver<Messages.FirClosureResponse> responseObserver) {
+    // The anonymous client's modules are visible to every client (see `FirModules#get`).
+    if (request.getClient().isEmpty()) {
+      responseObserver.onError(
+          Status.INVALID_ARGUMENT
+              .withDescription("CompileFirClosure needs a client")
+              .asRuntimeException());
+      return;
+    }
     logger.info(
         "Received request to compile closure "
             + request.getName()
@@ -360,17 +394,41 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     responseObserver.onCompleted();
   }
 
-  /// Compile `code` into an object file, and return its contents. The files are temporary.
+  /// Compile `code` into an object file, and return its contents, which may come from the cache.
   ///
   /// @param versionStats Whether to compile with `-DFIR_VERSION_STATS` (see [FirModules.Entry]).
-  private static byte[] compileObject(
+  private byte[] compileObject(
       CUnit code, String prefix, int ccOpt, RuntimeVariant variant, boolean versionStats)
+      throws Exception {
+    var text = code.toString();
+    var key =
+        new ObjectKey(
+            Hashing.sha256().hashString(text, StandardCharsets.UTF_8),
+            RshCompiler.headersStamp(),
+            ccOpt,
+            variant,
+            versionStats);
+    return get(objects, key, () -> compileObject(text, prefix, ccOpt, variant, versionStats));
+  }
+
+  /// `cache`'s value for `key`, which `loader` computes if absent, with the loader's exception
+  /// unwrapped (for example to keep the C compiler's error text).
+  private static <K, V> V get(Cache<K, V> cache, K key, Callable<V> loader) throws Exception {
+    try {
+      return cache.get(key, loader);
+    } catch (ExecutionException | UncheckedExecutionException e) {
+      throw e.getCause() instanceof Exception cause ? cause : e;
+    }
+  }
+
+  private static byte[] compileObject(
+      String code, String prefix, int ccOpt, RuntimeVariant variant, boolean versionStats)
       throws IOException, InterruptedException, CCompilationException {
     var inputFile = Files.createTempFile(prefix, ".c");
     try {
       var outputFile = Files.createTempFile(prefix, ".o");
       try {
-        code.writeTo(inputFile);
+        Files.writeString(inputFile, code);
         var builder = RshCompiler.getInstance(ccOpt, variant).createBuilder(inputFile, outputFile);
         if (versionStats) {
           builder.flag("-DFIR_VERSION_STATS");
@@ -385,18 +443,81 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     }
   }
 
+  /// A hash of the fields of `request` that the module's code depends on: all but `name`, `client`
+  /// and `loaded`.
+  static HashCode requestDigest(Messages.FirClosureRequest request) {
+    var hasher = Hashing.sha256().newHasher();
+    for (var bytes : List.of(request.getClosure(), request.getRecording())) {
+      hasher.putInt(bytes.size()).putBytes(bytes.asReadOnlyByteBuffer());
+    }
+    return hasher
+        .putBoolean(request.hasRecording())
+        .putInt(request.getThreshold())
+        .putInt(request.getCcOpt())
+        .hash();
+  }
+
+  /// The id of the module for the request with `digest`, before [FirModules#claimId] makes it
+  /// unique for the client.
+  static String moduleIdBase(HashCode digest) {
+    // Not `m`, which starts the ids of `FirModules#freshId`.
+    return "h" + digest.toString().substring(0, 16);
+  }
+
+  /// Claim the module id for `request`, and answer from [#closures] if possible, else compile.
   private Messages.FirClosureResponse compileFirClosure(Messages.FirClosureRequest request)
       throws Exception {
+    var digest = requestDigest(request);
+    var base = moduleIdBase(digest);
+    // The client has these ids from earlier server runs too.
+    firModules.claim(request.getClient(), request.getLoadedList());
+    var id = firModules.claimId(request.getClient(), base);
+    try {
+      var own = new AtomicReference<Messages.FirClosureResponse>();
+      var cached =
+          get(
+              closures,
+              new ClosureKey(digest, id, RshCompiler.headersStamp()),
+              () -> {
+                var compiled = compileFirClosure(request, id);
+                own.set(compiled.response());
+                return compiled.hasStubs() ? Optional.empty() : Optional.of(compiled.response());
+              });
+      if (own.get() != null) {
+        return own.get();
+      }
+      if (cached.isPresent()) {
+        logger.info("Found closure " + request.getName() + " in the closure cache");
+        return cached.get();
+      }
+      return compileFirClosure(request, id).response();
+    } catch (Throwable e) {
+      // The client got nothing, so a retry gets the same id.
+      firModules.release(request.getClient(), id);
+      throw e;
+    }
+  }
+
+  /// The name of the root function of every `CompileFirClosure` module, so that the closure's name
+  /// doesn't change the module.
+  static final String ROOT = "closure";
+
+  /// A response of `CompileFirClosure`, and whether its module has stubs.
+  private record CompiledClosure(Messages.FirClosureResponse response, boolean hasStubs) {}
+
+  /// Run the front end and the C compiler for `request`, and register the module as `id` if it has
+  /// stubs. A module without stubs needs no session: no stub can ask for a version of it.
+  private CompiledClosure compileFirClosure(Messages.FirClosureRequest request, String id)
+      throws Exception {
+    frontEnds.incrementAndGet();
     var rSession = session();
     if (!(RDSReader.readByteString(rSession, request.getClosure()) instanceof CloSXP closure)) {
       throw new IllegalArgumentException("Not a closure");
     }
-    var name = request.getName().isEmpty() ? "f" : request.getName();
-
     // The client's bytecode, not recompiled: the recording's offsets index it.
     var module = new Module();
     var bytecodes = new ModuleBcOriginMap();
-    var function = BC2FirClosureCompiler.compile(rSession, module, name, closure, bytecodes);
+    var function = BC2FirClosureCompiler.compile(rSession, module, ROOT, closure, bytecodes);
 
     var recording =
         request.hasRecording()
@@ -405,7 +526,7 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
                 bytecodes,
                 List.of(
                     new BcRecordingFeedback.Recording(
-                        name, (VecSXP) RDSReader.readByteString(rSession, request.getRecording()))))
+                        ROOT, (VecSXP) RDSReader.readByteString(rSession, request.getRecording()))))
             : null;
     var feedback = recording == null ? new MockModuleFeedback(module) : recording;
     // The JIT records neither `[` results nor subassign growth.
@@ -422,11 +543,7 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
 
     var fir2cSession =
         new Fir2CSession(
-            firModules.freshId(),
-            module,
-            rSession,
-            bytecodes,
-            ImmutableSet.of(Option.COMPILE_REFERENCED_FUNCTIONS));
+            id, module, rSession, bytecodes, ImmutableSet.of(Option.COMPILE_REFERENCED_FUNCTIONS));
     CompiledModule compiled;
     synchronized (fir2cSession) {
       compiled = Fir2CCompiler.compile(fir2cSession, function);
@@ -436,14 +553,27 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
         compileObject(
             compiled.code(), "fir_closure", request.getCcOpt(), RuntimeVariant.FIR2C, false);
 
-    firModules.register(fir2cSession, request.getCcOpt(), false);
-    return Messages.FirClosureResponse.newBuilder()
-        .setModule(fir2cSession.id())
-        .setCode(ByteString.copyFrom(code))
-        .setConstants(RDSWriter.writeByteString(compiled.constantPool()))
-        .setInit(Fir2CCompiler.functionInitCName(fir2cSession, function))
-        .setFromR(Fir2CCompiler.functionFromRCName(fir2cSession, function))
-        .build();
+    var response =
+        Messages.FirClosureResponse.newBuilder()
+            .setModule(fir2cSession.id())
+            .setCode(ByteString.copyFrom(code))
+            .setConstants(RDSWriter.writeByteString(compiled.constantPool()))
+            .setInit(Fir2CCompiler.functionInitCName(fir2cSession, function))
+            .setFromR(Fir2CCompiler.functionFromRCName(fir2cSession, function))
+            .build();
+    var stubs = fir2cSession.stubs().size();
+    if (stubs > 0) {
+      firModules.register(request.getClient(), fir2cSession, request.getCcOpt(), false);
+    }
+    logger.info(
+        "Compiled closure "
+            + request.getName()
+            + " into module "
+            + id
+            + " with "
+            + stubs
+            + " stubs");
+    return new CompiledClosure(response, stubs > 0);
   }
 
   @Override
@@ -467,8 +597,16 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     logger.info("Received package hashes: " + packages);
 
     // TODO: Lookup to see if we have this version of R installed or not.
+    // The server has one R installation, which every client shares, so the version is only a label
+    // (the base namespace's version, which R ignores when it reads a namespace).
+    var version = convertVersion(RVersion);
     synchronized (this) {
-      session = newSession(convertVersion(RVersion));
+      if (session == null) {
+        session = newSession(version);
+      } else if (!session.rVersion().equals(version)) {
+        logger.warning(
+            "A client has R " + version + ", but the session is for R " + session.rVersion());
+      }
     }
 
     // TODO: Look into our cache if we have the packages.
@@ -489,6 +627,8 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     if (hashes.isEmpty()) {
       bcCache.clear();
       nativeCache.clear();
+      objects.invalidateAll();
+      clearClosureCache();
     } else {
       for (var hash : hashes) {
         logger.info("Clearing cache entry for hash " + hash);
@@ -500,7 +640,7 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     responseObserver.onCompleted();
   }
 
-  /// The R session, which [#init] creates, or one for the latest R version if it didn't run.
+  /// The R session, which the first [#init] creates, or one for the latest R version if none ran.
   private synchronized GNURSession session() {
     if (session == null) {
       session = newSession(RVersion.LATEST_AWARE);
@@ -523,19 +663,13 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
     return new RVersion(version.getMajor(), version.getMinor(), version.getPatch());
   }
 
-  private Optional<Bc> compileBcClosure(ByteString body, BcOptLevel optimizationLevel) {
-    SEXP closure = null;
-    try {
-      closure = RDSReader.readByteString(session(), body);
-    } catch (IOException e) {
-      throw new RuntimeException(e);
+  private Optional<Bc> compileBcClosure(ByteString body, BcOptLevel optimizationLevel)
+      throws IOException {
+    if (!(RDSReader.readByteString(session(), body) instanceof CloSXP closure)) {
+      throw new IllegalArgumentException("Not a closure");
     }
-    if (closure instanceof CloSXP c) {
-      BCCompiler compiler = new BCCompiler(c, session());
-      compiler.setOptimizationLevel(optimizationLevel);
-      return compiler.compile();
-    } else {
-      throw new RuntimeException("Not a closure");
-    }
+    var compiler = new BCCompiler(closure, session());
+    compiler.setOptimizationLevel(optimizationLevel);
+    return compiler.compile();
   }
 }

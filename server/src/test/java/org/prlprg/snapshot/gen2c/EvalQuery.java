@@ -169,7 +169,8 @@ public record EvalQuery(CompiledModuleQuery moduleQuery, int stubThreshold)
     var session =
         server == null
             ? null
-            : Objects.requireNonNull(server.firModules().get(moduleId), "module isn't registered")
+            : Objects.requireNonNull(
+                    server.firModules().get("", moduleId), "module isn't registered")
                 .session();
 
     var stdlibPackage = example.stdlibPackage();
@@ -207,7 +208,7 @@ public record EvalQuery(CompiledModuleQuery moduleQuery, int stubThreshold)
       return new Run(null, e.outputLog(), e, session);
     } finally {
       if (server != null) {
-        server.firModules().remove(moduleId);
+        server.firModules().remove("", moduleId);
       }
     }
   }

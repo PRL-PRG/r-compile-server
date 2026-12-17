@@ -76,7 +76,7 @@ Paths are from the repository root. Keep this file current when you add, move, o
 
 - `server/pom.xml` — Maven build.
 - `server/Makefile` — Build and test targets (calls Maven).
-- `server/mvnw`, `server/mvnw.cmd`, `server/.mvn/` — Maven wrapper and JVM options.
+- `server/mvnw`, `server/mvnw.cmd`, `server/.mvn/` — Maven wrapper, JVM options, and Maven options (longer retries of HTTP 429 and 503).
 - `server/.idea/`, `server/.settings/`, `server/.claude/`, `server/.aiignore`, `server/.tool-versions` — Editor and agent configuration.
 - `server/.jqwik-database` — JQwik's saved property-test state.
 - `server/doc/README.md` — Index of the server's documentation.
@@ -514,8 +514,8 @@ Paths are from the repository root. Keep this file current when you add, move, o
 ### `server/`
 
 - `CompileServer.java` — The gRPC server and its main: serves CompileService on a port.
-- `CompileService.java` — The gRPC service: Init, Compile, CompileFirVersion, CompileFirClosure.
-- `FirModules.java` — The FIŘ modules that clients run, by module id.
+- `CompileService.java` — The gRPC service: Init, Compile, CompileFirVersion, CompileFirClosure; the caches of object files and of responses for modules without stubs, shared by clients.
+- `FirModules.java` — The FIŘ modules that clients run, by client and module id.
 
 ### `service/`
 
@@ -527,6 +527,7 @@ Paths are from the repository root. Keep this file current when you add, move, o
 - `DESCRIPTION.java` — DESCRIPTION file parser.
 - `GNURSession.java` — RSession for a GNU-R installation (R_HOME and its library).
 - `PackageDatabase.java` — Read a package database.
+- `PackageLoadException.java` — A package's namespace failed to load.
 - `RSession.java` — Interface to an R session: base environment, builtins, packages.
 
 ### `sexp/` — SEXPs: R runtime objects.
@@ -658,9 +659,9 @@ Paths are from the repository root. Keep this file current when you add, move, o
 - `.../server/JitTieringTest.java` — End-to-end test of the JIT tiers with an R process.
 - `.../server/RshConstants.java` — Constants shared with `rsh`.
 - `.../service/RshCompilerTest.java` — Modules compile without floating-point contraction (`-ffp-contract=off`).
-- `.../session/`, `.../session/gnur/` — R session tests, and `GNUR`, the R processes that tests evaluate in (`GNURAttachTest`: an eval does not see packages that an earlier eval attached).
+- `.../session/`, `.../session/gnur/` — R session tests, and `GNUR`, the R processes that tests evaluate in (`GNURAttachTest`: an eval does not see packages that an earlier eval attached; `PackageDatabaseTest`: a package database with an environment that refers to itself).
 - `.../snapshot/` — Snapshot framework (`Query`, `SnapshotStore`, `DeterminismTest`).
-- `.../snapshot/bc/`, `bc2c/`, `bc2fir/`, `fir/ir/`, `fir/opt/`, `fir/interpret/`, `fir2c/`, `gen2c/`, `bench/` — Snapshot queries and tests of each pipeline stage (`EvalQuery` runs compiled code in R; `StubThresholdTest` runs it with a higher stub threshold; `StandaloneModuleTest` checks that a standalone module installs `body()`'s hook only while it is loaded; `ManualFirServer` serves one example by hand; `fir/interpret/GnuRFallback` runs in GNU-R what the test interpreter doesn't support; `bench/VersionBenchmark` counts the versions per function after the benchmark call runs on the lazy module).
+- `.../snapshot/bc/`, `bc2c/`, `bc2fir/`, `fir/ir/`, `fir/opt/`, `fir/interpret/`, `fir2c/`, `gen2c/`, `bench/` — Snapshot queries and tests of each pipeline stage (`EvalQuery` runs compiled code in R; `StubThresholdTest` runs it with a higher stub threshold; `StandaloneModuleTest` checks that a standalone module installs `body()`'s hook only while it is loaded; `ManualFirServer` serves one example by hand; `fir/interpret/GnuRFallback` runs in GNU-R what the test interpreter doesn't support; `fir/interpret/BytecodeControlFlowTest` checks the values of `break`, `next` and `return` in non-tail positions from each bytecode; `bench/VersionBenchmark` counts the versions per function after the benchmark call runs on the lazy module).
 - `.../snapshot/bench/PromiseBenchmark.java`, `PromiseBenchmarkQuery.java` — Counts the promises (created, forced, reflected) and copies of each benchmark call, in `-DFIR_STATS` builds without and with the FIŘ optimizations.
 - `.../snapshot/bench/` (timed) — `Benchmark` (every representation, with the FIŘ rows' code size), `OptimizationBenchmark` (without each optimization), `SynergyBenchmark` (without sets of optimizations, against the product of single removals), `OwnershipBenchmark` (without each ownership optimization, with the copy counts of each variant), `KeyBenchmark`/`KeyBenchmarkQuery` (without each key category of optimizations, one method and query per category); `VariantBenchmark` compiles, times and deduplicates their variants by generated C.
 - `server/src/test/resources/org/prlprg/examples/` — R and FIŘ example programs (data).
@@ -684,6 +685,7 @@ Paths are from the repository root. Keep this file current when you add, move, o
 - `.../examples/R/closure_from_frame_nested_in_elided_frame.R` — A closure from a real frame that an elided frame contains: its lookups reach the elided frame's parent, not the elided environment's current parent.
 - `.../examples/R/dyn_special_callee_value.R` — Dynamic calls of the special `{` through a promise parameter `fn`: `MergeAssumeLoadVar` must not merge the `ldf fn`.
 - `.../examples/R/dyn_special_enclosing_promise.R` — Dynamic calls of specials through a promise parameter of an enclosing function: `MergeAssumeLoadVar` must not merge the inner closure's `ldf` of it.
+- `.../examples/R/on_exit_static_call.R` — `on.exit(options(op))` that the optimizer calls statically, so the test interpreter needs its mock on the `BUILTINS` copy of `on.exit` too; the result shows the restored option.
 - `.../examples/R/closure_guard_accepts_bytecode_closure.R` — A closure guard passes on a closure that a bytecode baseline creates (identical formals and bytecode).
 - `.../examples/R/ldf_guard_accepts_closure_of_other_factory.R` — An `ldf x ?- f` guard passes on closures of one inner function that two factories make over different frames.
 - `.../examples/R/elided_callee_env_collected.R` — After the outermost elided frame returns, the elided environment doesn't keep its parent alive: `gc()` runs the parent's finalizer.
@@ -692,6 +694,9 @@ Paths are from the repository root. Keep this file current when you add, move, o
 - `.../examples/R/length_object_deopts.R` — The unboxed `length` deopts for an object, which can dispatch a `length` method.
 - `.../examples/R/length_s4_object.R` — The unboxed `length` of an S4 object calls its `length` method.
 - `.../examples/R/length_s4_s3_method.R` — The unboxed `length` of an S4 object without an S4 method deopts, since an S3 method can be in the caller's environment.
+- `.../examples/R/s4_dispatch_missing_arg.R` — S4 dispatch on an unsupplied parameter of a compiled generic, with and without a default: the parameter store keeps GNU-R's `MISSING` mark.
+- `.../examples/R/missing_default_specialized.R` — A version typed `miss` for a parameter with a default binds the default with GNU-R's `MISSING` mark; later stores of the parameter don't.
+- `.../examples/R/dots_empty_binding.R` — A call without arguments binds `...` to the missing argument, as GNU-R does, also in compiled code: `missing(...)`, `get("...")`, `nargs`, `..1`.
 - `.../examples/R/unused_length_runs_method.R` — An unused `length(o)` stays (`@signals`), since GNU-R dispatches it to a `length` method that prints.
 - `.../examples/R/missing_argument_error_names_it.R` — The error for a missing argument names it (`checkMissing`), also in a compiled version.
 - `.../examples/R/missing_arg_forced_in_branch.R` — `if (b) a` forces a missing `a` or its default after a warmup that passed `a` only with a TRUE `b`: the type assumption that elided `checkMissing` and the force must stay.

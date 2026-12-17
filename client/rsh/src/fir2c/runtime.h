@@ -294,8 +294,9 @@ enum {
 SEXP Fir_bc_baseline_code(SEXP pool);
 /// What the copy-and-patch JIT recorded for the code in `pool` (see `Fir_bc_baseline_code`),
 /// with `calls` as the number of calls: the list `server/doc/bytecode-baseline-feedback.md`
-/// describes. `R_NilValue` if rcp isn't available or the code wasn't compiled yet.
-SEXP Fir_bc_baseline_recording(SEXP pool, int calls);
+/// describes, with every callee `NULL` unless `callee_names`. `R_NilValue` if rcp isn't available
+/// or the code wasn't compiled yet.
+SEXP Fir_bc_baseline_recording(SEXP pool, int calls, bool callee_names);
 /// The recordings (`Fir_bc_baseline_recording`) of every bytecode baseline whose constant pool is
 /// reachable from `pool` (a module's constant pool, i.e. the one its main function was
 /// initialized with), as a list of `list(function = <FIŘ function name>, <recording...>)`.
@@ -561,9 +562,12 @@ SEXP Fir_reflective_store(SEXP promise, SEXP symbol, SEXP value);
 SEXP Fir_super_load(SEXP symbol, SEXP env);
 void Fir_super_store(SEXP symbol, SEXP value, SEXP env);
 /// `Rf_defineVar` of a parameter at the closure's entry, where `value` is `parameter` or its
-/// default. If `parameter` is missing, the binding gets GNU-R's mark of a missing parameter with a
-/// default (`missing` is TRUE until it is assigned again).
+/// default. If `parameter` is missing, the binding gets GNU-R's `MISSING` mark of an unsupplied
+/// parameter, which `missing` and S4 dispatch read until the binding is assigned again.
 void Fir_store_parameter(SEXP symbol, SEXP value, SEXP env, SEXP parameter);
+/// `Rf_defineVar` of `...`. FIŘ's empty dots value is `NULL`, but the binding is what
+/// `applyClosure` binds, the missing argument, which `missing(...)` and `get("...")` read.
+void Fir_store_dots(SEXP value, SEXP env);
 /// `Rf_defineVar(symbol, Rf_ScalarReal(value), env)` (and `_int`, `_lgl`), but an existing binding
 /// that isn't locked or active gets the value in its cell, without an allocation, as bytecode's
 /// `SETVAR` does.

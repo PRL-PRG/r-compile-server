@@ -1044,13 +1044,17 @@ SEXP Fir_super_load(SEXP symbol, SEXP env) {
 
 void Fir_store_parameter(SEXP symbol, SEXP value, SEXP env, SEXP parameter) {
   Rf_defineVar(symbol, value, env);
-  if (parameter == R_MissingArg && value != R_MissingArg) {
-    // `applyClosure` binds a default with `MISSING` 2.
+  if (parameter == R_MissingArg) {
+    // `applyClosure` marks an unsupplied parameter with `MISSING` 1, or 2 if it has a default.
     R_varloc_t loc = R_findVarLocInFrame(env, symbol);
     if (!R_VARLOC_IS_NULL(loc)) {
-      SET_MISSING(loc.cell, 2);
+      SET_MISSING(loc.cell, value == R_MissingArg ? 1 : 2);
     }
   }
+}
+
+void Fir_store_dots(SEXP value, SEXP env) {
+  Rf_defineVar(R_DotsSymbol, value == R_NilValue ? R_MissingArg : value, env);
 }
 
 void Fir_super_store(SEXP symbol, SEXP value, SEXP env) {
@@ -2203,13 +2207,6 @@ SEXP Fir_bc_baseline_code(SEXP pool) {
   return code;
 }
 
-// What to bind `...` to in a bytecode baseline's environment, given a FIŘ `dots` value: FIŘ code
-// passes dots as a `DOTSXP` (or `NULL` when empty), but bytecode expects what `applyClosure`
-// binds `...` to, a `DOTSXP` (or the missing argument when empty).
-static SEXP Fir_dots_for_bytecode(SEXP dots) {
-  return dots == R_NilValue ? R_MissingArg : dots;
-}
-
 SEXP Fir_bc_baseline_call(SEXP pool, SEXP env, int argc, SEXP const *args) {
   // Count the call, which becomes the version's number of recorded calls
   // (nothing else records it: the JIT only records individual instructions).
@@ -2226,7 +2223,8 @@ SEXP Fir_bc_baseline_call(SEXP pool, SEXP env, int argc, SEXP const *args) {
     ASSERT(formal != R_NilValue, "bytecode baseline called with more arguments than formals");
     SEXP value = args[i];
     if (TAG(formal) == R_DotsSymbol) {
-      value = Fir_dots_for_bytecode(value);
+      Fir_store_dots(value, env);
+      continue;
     }
     if (value == R_MissingArg && CAR(formal) != R_MissingArg) {
       // Bind a missing argument that has a default as a promise of the default,
@@ -2234,7 +2232,7 @@ SEXP Fir_bc_baseline_call(SEXP pool, SEXP env, int argc, SEXP const *args) {
       value = Rf_mkPROMISE(CAR(formal), env);
     }
     PROTECT(value);
-    Rf_defineVar(TAG(formal), value, env);
+    Fir_store_parameter(TAG(formal), value, env, args[i]);
     UNPROTECT(1);
   }
   ASSERT(formal == R_NilValue, "bytecode baseline called with fewer arguments than formals");
@@ -2315,7 +2313,7 @@ static SEXP Fir_named_list(int length, char const *const *names) {
   return list;
 }
 
-SEXP Fir_bc_baseline_recording(SEXP pool, int calls) {
+SEXP Fir_bc_baseline_recording(SEXP pool, int calls, bool callee_names) {
   SEXP (*export_recording)(SEXP) = Fir_rcp()->export_recording;
   // Without the copy-and-patch JIT, the bytecode runs in GNU-R's interpreter, which records
   // nothing. With it, the code is only compiled (with recording) once it runs.
@@ -2332,7 +2330,7 @@ SEXP Fir_bc_baseline_recording(SEXP pool, int calls) {
   // `GETFUN`'s recorded function becomes the FIŘ function name of a compiled closure, or `NULL`
   // for anything else: the server can't tell what any other function is.
   SEXP callees = PROTECT(Rf_allocVector(VECSXP, XLENGTH(consts)));
-  for (R_xlen_t i = 0; i < XLENGTH(consts); i++) {
+  for (R_xlen_t i = 0; callee_names && i < XLENGTH(consts); i++) {
     Fir_FunctionData *data = NULL;
     if (Fir_is_compiled_closure(VECTOR_ELT(consts, i), &data)) {
       SET_VECTOR_ELT(callees, i, Rf_mkString(data->name));
@@ -2370,7 +2368,8 @@ SEXP Fir_serialized_feedback(SEXP pool) {
 
     SEXP calls = VECTOR_ELT(baseline_pool, FIR_BC_BASELINE_CALLS);
     SEXP recording = PROTECT(Fir_bc_baseline_recording(
-        baseline_pool, TYPEOF(calls) == INTSXP && XLENGTH(calls) == 1 ? INTEGER(calls)[0] : 0));
+        baseline_pool, TYPEOF(calls) == INTSXP && XLENGTH(calls) == 1 ? INTEGER(calls)[0] : 0,
+        true));
     if (recording == R_NilValue) {
       UNPROTECT(1);
       continue;

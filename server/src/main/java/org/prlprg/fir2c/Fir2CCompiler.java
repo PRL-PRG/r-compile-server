@@ -2308,10 +2308,12 @@ public final class Fir2CCompiler {
               }
               case Store(var storeType, var variable) -> {
                 var arg = emitArgument(args.getFirst());
-                var parameter = defaultedParameter(variable, args.getFirst());
+                var parameter = entryParameter(statement);
                 switch (storeType) {
                   case LOCAL_VAR -> {
-                    if (args.getFirst() instanceof Read(AssigneeOf box)
+                    if (variable.equals(NamedVariable.DOTS)) {
+                      cCode.stmt("Fir_store_dots(%s, %s);", arg, VAR_ENV);
+                    } else if (args.getFirst() instanceof Read(AssigneeOf box)
                         && storedBoxKind(box.statement()) instanceof String kind) {
                       cCode.stmt(
                           "Fir_store_%s(%s, %s, %s);",
@@ -3444,7 +3446,7 @@ public final class Fir2CCompiler {
                 || store.parentBB() != statement.parentBB()
                 || !(store.expression() instanceof Store(var storeType, var variable))
                 || storeType != Store.StoreType.LOCAL_VAR
-                || defaultedParameter(variable, store.arg(0)) != null
+                || entryParameter(store) != null
                 || !loads().get(variable).isEmpty()) {
               return null;
             }
@@ -3463,10 +3465,9 @@ public final class Fir2CCompiler {
             return loads;
           }
 
-          /// [Function#defaultedParameter] at the closure's entry, if the C code keeps it a SEXP.
-          private @Nullable Register defaultedParameter(NamedVariable variable, Argument value) {
-            var parameter =
-                cfg == root ? function.defaultedParameter(version, cfg, variable, value) : null;
+          /// [Function#entryParameter] at the closure's entry, if the C code keeps it a SEXP.
+          private @Nullable Register entryParameter(Statement store) {
+            var parameter = cfg == root ? function.entryParameter(version, store) : null;
             return parameter != null && registerRepr(parameter) == Repr.SEXP ? parameter : null;
           }
 

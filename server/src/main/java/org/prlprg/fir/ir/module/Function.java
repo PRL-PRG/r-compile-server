@@ -1,10 +1,13 @@
 package org.prlprg.fir.ir.module;
 
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -16,10 +19,15 @@ import org.jspecify.annotations.Nullable;
 import org.prlprg.fir.ir.Comments;
 import org.prlprg.fir.ir.abstraction.Abstraction;
 import org.prlprg.fir.ir.abstraction.LazyBody;
-import org.prlprg.fir.ir.argument.Argument;
 import org.prlprg.fir.ir.argument.Read;
-import org.prlprg.fir.ir.cfg.CFG;
+import org.prlprg.fir.ir.cfg.BB;
+import org.prlprg.fir.ir.expression.MkEnv;
+import org.prlprg.fir.ir.expression.PopEnv;
+import org.prlprg.fir.ir.expression.Store;
+import org.prlprg.fir.ir.expression.Store.StoreType;
+import org.prlprg.fir.ir.instruction.Statement;
 import org.prlprg.fir.ir.properties.FunctionUserProperties;
+import org.prlprg.fir.ir.type.Kind;
 import org.prlprg.fir.ir.type.Repr;
 import org.prlprg.fir.ir.type.Signature;
 import org.prlprg.fir.ir.type.Type;
@@ -151,30 +159,104 @@ public final class Function {
     this.formals = formals;
   }
 
-  /// The parameter of `st variable = value` in `cfg`, a CFG of `version` that runs at the
-  /// closure's entry, if `value` is the phi that merges the parameter with its default (see
-  /// `bc2fir`'s `compileParameter`). GNU-R marks the binding of an unsupplied parameter with a
-  /// default, so `missing` is TRUE until it is assigned again.
-  public @Nullable FunctionParameter defaultedParameter(
-      Abstraction version, CFG cfg, NamedVariable variable, Argument value) {
+  /// The parameter that `store`, a statement of a CFG of `version` that runs at the closure's
+  /// entry, binds there: the parameter's first store into the version's own environment, whose
+  /// value is the parameter, the phi that merges it with its default (see `bc2fir`'s
+  /// `compileParameter`), or anything if the version types the parameter missing (its default, or
+  /// the missing argument). GNU-R marks the binding of an unsupplied parameter (`MISSING`), which
+  /// `missing` and S4 dispatch read until it is assigned again.
+  ///
+  /// Limit: `ElideDeadStore` and `PromoteStaticallyKnownVariables` can leave one store, before a
+  /// deopt or a region exit, of a value that the code assigned later (`n <- 5`, or the default
+  /// phi again). In a version that types the parameter missing, or with the phi, it is marked
+  /// though GNU-R's binding isn't. Nothing reads the mark there today: a reader of the
+  /// environment blocks both passes, and C code can't deopt. It becomes wrong if a pass moves
+  /// such a store where a reader of the mark (`missing`, S4 dispatch) can see it.
+  public @Nullable FunctionParameter entryParameter(Abstraction version, Statement store) {
+    if (!(store.expression() instanceof Store(var storeType, var variable))
+        || storeType != StoreType.LOCAL_VAR) {
+      return null;
+    }
     var index = parameterNames.indexOf(variable);
-    if (index < 0
-        || formals().get(index).value().equals(SEXPs.MISSING_ARG)
-        || !(value instanceof Read(var phi))) {
+    if (index < 0) {
       return null;
     }
     var parameter = version.parameters().get(index);
-    var parameterRead = new Read(parameter);
-    return cfg.bbs().stream()
-            .anyMatch(
-                bb -> {
-                  var phiIndex = bb.phiParameters().indexOf(phi);
-                  return phiIndex >= 0
-                      && bb.phiArguments(phiIndex).stream()
-                          .anyMatch(as -> as.contains(parameterRead));
-                })
-        ? parameter
-        : null;
+    var cfg = Objects.requireNonNull(store.parentBB()).owner();
+    var value = store.arg(0);
+    var isEntryValue =
+        parameter.type().kind() instanceof Kind.Missing
+            || value.equals(new Read(parameter))
+            || (!formals().get(index).value().equals(SEXPs.MISSING_ARG)
+                && value instanceof Read(var phi)
+                && cfg.bbs().stream()
+                    .anyMatch(
+                        bb -> {
+                          var phiIndex = bb.phiParameters().indexOf(phi);
+                          return phiIndex >= 0
+                              && bb.phiArguments(phiIndex).stream()
+                                  .anyMatch(as -> as.contains(new Read(parameter)));
+                        }));
+    return isEntryValue && isFirstStoreInOwnEnv(store, variable) ? parameter : null;
+  }
+
+  /// Whether no path from `store`'s CFG's first `mkenv` to `store` stores `variable` into that
+  /// environment, or makes another environment that is still current at `store` (an inlined
+  /// callee's). A `mkenv` and its `popenv` before `store` are skipped, with the stores between.
+  private static boolean isFirstStoreInOwnEnv(Statement store, NamedVariable variable) {
+    var storeBb = Objects.requireNonNull(store.parentBB());
+    var ownMkEnv =
+        storeBb.owner().entry().statements().stream()
+            .filter(s -> s.expression() instanceof MkEnv)
+            .findFirst()
+            .orElse(null);
+    if (ownMkEnv == null) {
+      return false;
+    }
+    // A block, the index of the statement to scan back from, and the number of `popenv`s seen
+    // since `store` whose `mkenv` isn't seen yet.
+    record Position(BB bb, int index, int depth) {}
+    var visited = new HashSet<Map.Entry<BB, Integer>>();
+    var worklist = new ArrayDeque<Position>();
+    worklist.add(new Position(storeBb, storeBb.statements().indexOf(store), 0));
+    var maxDepth = storeBb.owner().bbs().stream().mapToInt(bb -> bb.statements().size()).sum();
+    while (!worklist.isEmpty()) {
+      var next = worklist.poll();
+      var bb = next.bb();
+      var depth = next.depth();
+      var reachedOwnMkEnv = false;
+      for (var i = next.index() - 1; i >= 0 && !reachedOwnMkEnv; i--) {
+        var statement = bb.statements().get(i);
+        var expression = statement.expression();
+        if (expression instanceof PopEnv) {
+          depth++;
+        } else if (expression instanceof MkEnv && depth > 0) {
+          depth--;
+        } else if (expression instanceof MkEnv) {
+          if (statement != ownMkEnv) {
+            return false;
+          }
+          reachedOwnMkEnv = true;
+        } else if (depth == 0
+            && expression instanceof Store(var type, var stored)
+            && type == StoreType.LOCAL_VAR
+            && stored.equals(variable)) {
+          return false;
+        }
+      }
+      if (reachedOwnMkEnv) {
+        continue;
+      }
+      if (bb.isEntry() || depth > maxDepth) {
+        return false;
+      }
+      for (var predecessor : bb.predecessors()) {
+        if (visited.add(Map.entry(predecessor, depth))) {
+          worklist.add(new Position(predecessor, predecessor.statements().size(), depth));
+        }
+      }
+    }
+    return true;
   }
 
   /// Returns the function's baseline.

@@ -1,16 +1,19 @@
 package org.prlprg.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -168,13 +171,104 @@ class JitTieringTest {
         "c_grow2");
   }
 
+  /// An optimized S4 generic binds an unsupplied parameter to a promise of its default, as GNU-R
+  /// does, also for a constant default: S4 dispatch gives that promise the method's default and the
+  /// method's frame (`R_execMethod`). The script is that of the probe that found it (a sourced
+  /// file); the same checks through [#assertChecked] passed without the fix, for a reason not
+  /// found.
+  @Test
+  void s4MethodDefault() throws Exception {
+    var file = Files.createTempFile("jit-s4", ".R");
+    var server = new CompileServer(0);
+    server.start();
+    try {
+      Files.writeString(
+          file,
+          """
+          setGeneric("h2", function(a, b = 2) standardGeneric("h2"))
+          setMethod("h2", signature("numeric", "missing"), function(a, b = 3) b)
+          setGeneric("h3", function(a, b = 2) standardGeneric("h3"))
+          setMethod("h3", signature("numeric", "missing"), function(a, b = a + 10) b)
+          run <- function(n) c(h2(n), h3(n), rsh::rsh_jit_tier(h2), rsh::rsh_jit_tier(h3))
+          for (i in 1:40) run(i)
+          """);
+      var output =
+          runR(
+              """
+              invisible(compiler::enableJIT(3))
+              rsh::rsh_jit_enable(3L)
+              rsh::rsh_fir_connect("127.0.0.1", %dL, deterministic = TRUE)
+              sink(nullfile())
+              source("%s", local = globalenv())
+              v <- run(5)
+              sink()
+              rsh::rsh_fir_drain()
+              cat("@result=", paste(deparse(v), collapse = ""), "\n", sep = "")
+              """
+                  .formatted(server.port(), file));
+      assertEquals(
+          "c(\"3\", \"15\", \"optimized\", \"optimized\")",
+          reports(output).get("result"),
+          "R output:\n" + output);
+    } finally {
+      server.stop();
+      Files.deleteIfExists(file);
+    }
+  }
+
+  /// A process that connects to a second server (a new run) gets a new module id for a closure
+  /// under another name whose request is the same as one the first server answered: it sends the
+  /// ids it loaded.
+  @Test
+  void secondServer() throws Exception {
+    var first = new CompileServer(0);
+    var second = new CompileServer(0);
+    first.start();
+    second.start();
+    try {
+      var output =
+          runR(
+              """
+              options(warn = 1)
+              calls <- 12L
+              report <- compiler::cmpfun(function(key, value) {
+                cat("@", key, "=", paste(deparse(value), collapse = " "), "\\n", sep = "")
+              })
+              invisible(compiler::enableJIT(3))
+              rsh::rsh_jit_enable(3L)
+              rsh::rsh_fir_connect("127.0.0.1", %dL, deterministic = TRUE)
+              c_first <- function(x) x * 3 + 1
+              ok <- TRUE
+              for (i in seq_len(calls)) ok <- identical(c_first(i), i * 3 + 1) && ok
+              report("first_ok", ok)
+              report("first_tier", rsh::rsh_jit_tier(c_first))
+              rsh::rsh_fir_connect("127.0.0.1", %dL, deterministic = TRUE)
+              c_second <- function(x) x * 3 + 1
+              ok <- TRUE
+              for (i in seq_len(calls)) ok <- identical(c_second(i), i * 3 + 1) && ok
+              report("second_ok", ok)
+              report("second_tier", rsh::rsh_jit_tier(c_second))
+              """
+                  .formatted(first.port(), second.port()));
+      var reports = reports(output);
+      var msg = "R output:\n" + output;
+      for (var key : List.of("first", "second")) {
+        assertEquals("TRUE", reports.get(key + "_ok"), msg);
+        assertEquals("\"optimized\"", reports.get(key + "_tier"), msg);
+      }
+      assertFalse(output.contains("Compile server failed to compile closure"), msg);
+    } finally {
+      first.stop();
+      second.stop();
+    }
+  }
+
   /// Run `cases` after [#CONNECTED_PRELUDE], and assert that each `check` of `keys` gave the
   /// expected values in the optimized tier. Removes the modules that the server made.
   private static void assertChecked(String cases, String... keys) throws Exception {
     var server = FirTestServer.instance();
     var modules = server.firModules();
-    // Ids are sequential, so the modules the script makes are the ones between these two.
-    var firstId = Integer.parseInt(modules.freshId().substring(1)) + 1;
+    var before = Set.copyOf(modules.keys());
     try {
       var output = runR(CONNECTED_PRELUDE.formatted(server.port()) + cases);
       var reports = reports(output);
@@ -186,8 +280,7 @@ class JitTieringTest {
                 assertEquals("\"optimized\"", reports.get(key + "_tier"), key + ". " + msg);
               });
     } finally {
-      var endId = Integer.parseInt(modules.freshId().substring(1));
-      IntStream.range(firstId, endId).forEach(id -> modules.remove("m" + id));
+      newModules(modules, before).forEach(key -> modules.remove(key.client(), key.id()));
     }
   }
 
@@ -196,13 +289,13 @@ class JitTieringTest {
   void tiers(int threshold) throws Exception {
     var server = FirTestServer.instance();
     var modules = server.firModules();
-    // Ids are sequential, so the module the server makes for `f` is the next one.
-    var lastId = Integer.parseInt(modules.freshId().substring(1));
-    var moduleId = "m" + (lastId + 1);
+    var before = Set.copyOf(modules.keys());
+    var closures = server.closureCacheStats();
 
     var output = runR(SCRIPT.formatted(threshold, server.port()));
     var reports = reports(output);
     var msg = "R output:\n" + output;
+    var made = newModules(modules, before);
 
     try {
       assertEquals("TRUE", reports.get("g_results"), msg);
@@ -227,16 +320,72 @@ class JitTieringTest {
       assertEquals(reports.get("original_string"), reports.get("f_string"), msg);
       assertEquals("\"optimized\"", reports.get("f_tier_end"), msg);
 
-      var entry = modules.get(moduleId);
-      assertNotNull(entry, "The server has no module " + moduleId + " for `f`. " + msg);
-      assertNull(modules.get("m" + (lastId + 2)), "The server made more than one module. " + msg);
-      synchronized (entry.session()) {
-        var names =
-            entry.session().module().localFunctions().stream().map(fn -> fn.name().name()).toList();
-        assertTrue(names.contains("f"), "No function named `f` in the module: " + names);
+      var compiles = server.closureCacheStats().minus(closures).loadCount();
+      assertEquals(1, compiles, "The server must compile one module, for `f`. " + msg);
+      // Only a module with stubs (with a recording) is registered.
+      assertTrue(made.size() <= 1, "The server registered more than `f`'s module: " + made);
+      for (var key : made) {
+        assertFalse(key.client().isEmpty(), "The client must name itself");
+        var entry = Objects.requireNonNull(modules.get(key.client(), key.id()));
+        synchronized (entry.session()) {
+          var names =
+              entry.session().module().localFunctions().stream()
+                  .map(fn -> fn.name().name())
+                  .toList();
+          assertTrue(
+              names.contains(CompileService.ROOT), "No root function in the module: " + names);
+        }
       }
     } finally {
-      modules.remove(moduleId);
+      made.forEach(k -> modules.remove(k.client(), k.id()));
+    }
+  }
+
+  /// The modules registered since `before`.
+  private static List<FirModules.Key> newModules(FirModules modules, Set<FirModules.Key> before) {
+    return modules.keys().stream().filter(key -> !before.contains(key)).toList();
+  }
+
+  /// Two R processes that run the same script send the same closure, so their modules have the same
+  /// id, and the second process compiles nothing: it gets the first one's response if the module
+  /// has no stub (without a recording), else its own session with the first one's object file.
+  /// The threshold is one no other test uses, so the first process compiles.
+  @Test
+  void sharedByProcesses() throws Exception {
+    var server = FirTestServer.instance();
+    var modules = server.firModules();
+    var before = Set.copyOf(modules.keys());
+    var closures = server.closureCacheStats();
+    var firstOutput = runR(SCRIPT.formatted(4, server.port()));
+    var first = newModules(modules, before);
+    var firstClosures = server.closureCacheStats().minus(closures);
+    var objects = server.objectCacheStats();
+    closures = server.closureCacheStats();
+    var secondOutput = runR(SCRIPT.formatted(4, server.port()));
+    var secondObjects = server.objectCacheStats().minus(objects);
+    var secondClosures = server.closureCacheStats().minus(closures);
+    var made = newModules(modules, before);
+    try {
+      var firstReports = reports(firstOutput);
+      assertEquals("42", firstReports.get("f_eager"), firstOutput);
+      assertEquals("42", firstReports.get("f_promise"), firstOutput);
+      assertEquals("TRUE", firstReports.get("f_vector"), firstOutput);
+      assertEquals(firstReports, reports(secondOutput), secondOutput);
+      assertEquals(1, firstClosures.loadCount(), firstClosures::toString);
+      // Only a module with stubs is registered.
+      if (first.isEmpty()) {
+        assertEquals(List.of(), made);
+        assertEquals(1, secondClosures.hitCount(), secondClosures::toString);
+        assertEquals(0, secondObjects.requestCount(), secondObjects::toString);
+      } else {
+        assertEquals(2, made.size(), made::toString);
+        assertNotEquals(made.getFirst().client(), made.getLast().client());
+        assertEquals(made.getFirst().id(), made.getLast().id());
+        assertTrue(secondObjects.requestCount() > 0, secondObjects::toString);
+        assertEquals(0, secondObjects.loadCount(), secondObjects::toString);
+      }
+    } finally {
+      made.forEach(k -> modules.remove(k.client(), k.id()));
     }
   }
 

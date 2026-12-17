@@ -182,6 +182,7 @@ import org.prlprg.sexp.RegSymSXP;
 import org.prlprg.sexp.SEXP;
 import org.prlprg.sexp.SEXPs;
 import org.prlprg.sexp.SymSXP;
+import org.prlprg.sexp.VecSXP;
 import org.prlprg.sexp.parseprint.SEXPPrintOptions;
 import org.prlprg.util.Lists;
 import org.prlprg.util.Reflection;
@@ -203,6 +204,13 @@ public final class BC2FirCFGCompiler {
   private final Set<String> unknownCallees;
   private final Map<Integer, BB> bbByLabel = new HashMap<>();
   private final Set<BB> bbsWithPhis = new HashSet<>();
+  /// The blocks that a live block jumps to. GNU-R's compiler doesn't count the value of a `break`,
+  /// `next` or `return` on its stack, so the code after one has a stack that is one value short,
+  /// and it never runs. It's compiled into dead blocks, whose jumps are `unreachable` and so don't
+  /// give a block its phis.
+  private final Set<BB> liveBbs = new HashSet<>();
+  private final Set<BB> deadBbs = new HashSet<>();
+  private boolean isDead = false;
   private int bcPos = 0;
   private final CFGCursor cursor;
   private int numDeopts = 0;
@@ -282,8 +290,11 @@ public final class BC2FirCFGCompiler {
       // and branch to store the promise.
       // It's also particularly useful for testing to generate branches to the same BB,
       // since they're an SSA edge case.
+      // Not in an S4 generic: S4 dispatch gives a default's promise the method's default
+      // (`R_execMethod`), so the default must be a promise, as GNU-R binds it.
       var defaultIsConstant =
-          parameterDefault instanceof NilSXP || parameterDefault instanceof PrimVectorSXP<?>;
+          (parameterDefault instanceof NilSXP || parameterDefault instanceof PrimVectorSXP<?>)
+              && !mentionsStandardGeneric(bc.consts().getFirst());
 
       var computeDefaultBb = defaultIsConstant ? null : cfg.addBB();
       var afterBb = cfg.addBB();
@@ -323,6 +334,23 @@ public final class BC2FirCFGCompiler {
     }
   }
 
+  /// Whether `sexp` mentions `standardGeneric`, also in inner functions and promises (which
+  /// errs toward true).
+  private static boolean mentionsStandardGeneric(SEXP sexp) {
+    return switch (sexp) {
+      case RegSymSXP symbol -> symbol.name().equals("standardGeneric");
+      case LangSXP call ->
+          mentionsStandardGeneric(call.fun())
+              || call.args().values().stream().anyMatch(BC2FirCFGCompiler::mentionsStandardGeneric);
+      case ListSXP list ->
+          list.values().stream().anyMatch(BC2FirCFGCompiler::mentionsStandardGeneric);
+      case VecSXP vector -> vector.stream().anyMatch(BC2FirCFGCompiler::mentionsStandardGeneric);
+      case BCodeSXP code ->
+          code.bc().consts().stream().anyMatch(BC2FirCFGCompiler::mentionsStandardGeneric);
+      default -> false;
+    };
+  }
+
   // endregion compile closure entry
 
   // region compile bc loop
@@ -349,6 +377,7 @@ public final class BC2FirCFGCompiler {
 
         addBcInstrIrInstrs(code.get(bcPos));
       }
+      assertStacksAreEmpty();
     } catch (Throwable e) {
       // If we get a real error, we still want position information when this gets printed.
       throw switch (e) {
@@ -436,8 +465,15 @@ public final class BC2FirCFGCompiler {
   private void addBcInstrIrInstrs(BcInstr instr) {
     switch (instr) {
       case BcInstr.Return() -> {
+        // A `return` in a call's arguments or an operand leaves the rest of the stacks, which
+        // GNU-R discards. So the value stack has at least the entries of the enclosing for loops.
         var retVal = pop();
-        assertStackForReturn();
+        if (!isDead) {
+          var forLoops = loopStack.stream().filter(l -> l.type == LoopType.FOR).count();
+          require(
+              stack.size() >= 2 * forLoops,
+              () -> "stack at return lacks its for loops' entries: " + stack);
+        }
 
         if (returnSetsVisible(retVal)) {
           insert(intrinsic("setVisible"));
@@ -499,7 +535,9 @@ public final class BC2FirCFGCompiler {
         var bodyBb = bbAfterCurrent();
         var endBb = bbAt(end);
 
-        ensurePhiInputsForStack(endBb);
+        if (!isDead) {
+          ensurePhiInputsForStack(endBb);
+        }
 
         pushWhileOrRepeatLoop(bodyBb, endBb);
       }
@@ -956,7 +994,7 @@ public final class BC2FirCFGCompiler {
       case GetterCall(var _) -> {
         // GNU-R has to wrap this call arg in an evaluated promise depending on the call type,
         // but presumably this is something we abstract.
-        replaceFirstCallArg(stack.get(stack.size() - 2));
+        replaceFirstCallArg(peek(1));
         compileCall();
       }
       case SpecialSwap() -> {
@@ -1308,6 +1346,9 @@ public final class BC2FirCFGCompiler {
     if (loop.type != type) {
       throw fail("expected a " + type + " loop");
     }
+    if (isDead) {
+      return;
+    }
     if ((cursor.bb() != loop.end
             // If there is a `break` instruction in a for loop, there will be a label at `EndFor`,
             // so `loop.end` will only consist of a `Goto` to the "real" end BB. This is allowed,
@@ -1549,7 +1590,17 @@ public final class BC2FirCFGCompiler {
 
   // region `moveTo` and phis
   /// Move the cursor to the basic block and replace all stack arguments with its phi parameters.
+  ///
+  /// A block that no live block jumps to is dead, and gets phis for the current stack if it has
+  /// none.
   private void moveTo(BB bb) {
+    isDead = !liveBbs.contains(bb);
+    if (isDead) {
+      deadBbs.add(bb);
+      if (!bbsWithPhis.contains(bb)) {
+        ensurePhiInputsForStack(bb);
+      }
+    }
     if (!bbsWithPhis.contains(bb)) {
       throw fail("moved to BB before adding phis: " + bb.label());
     }
@@ -1566,7 +1617,10 @@ public final class BC2FirCFGCompiler {
 
   /// A jump target to the given [BB] with all variables on the stack as arguments.
   private Target target(BB bb) {
-    ensurePhiInputsForStack(bb);
+    // A dead block's jump becomes `unreachable` (see `setJump`).
+    if (!isDead) {
+      ensurePhiInputsForStack(bb);
+    }
     return new Target(bb, ImmutableList.copyOf(stack));
   }
 
@@ -1685,13 +1739,8 @@ public final class BC2FirCFGCompiler {
       // different position.
       cfg.removeBB(newBb);
     } else {
-      // IN THEORY, we could get a stack imbalance, because we're coming from a different position.
-      // IN PRACTICE, we haven't gotten one so far, with the two "for whatever reason" stack
-      // modifications in `addBcInstrIrInstrs`.
-      // An ideal solution would be hard because we don't know what the correct stack size is.
-      ensurePhiInputsForStack(newBb);
-      // This block will be removed by cleanup, but we need to iterate the bytecode instructions
-      // because they may alter the stack, and in practice they alter it correctly.
+      // The code after the jump is dead (see `liveBbs`), but it's still compiled, because it
+      // continues the loops, calls and assignments that the live code started. Cleanup removes it.
       moveTo(newBb);
     }
   }
@@ -1701,7 +1750,17 @@ public final class BC2FirCFGCompiler {
   /// Afterward, you can't call any overloads of `insert` or [#setJump(Jump)] until [#moveTo(BB)].
   private void setJump(Jump jump) {
     cursor.advance();
+    if (isDead) {
+      cursor.replace(new Jump(new Unreachable()));
+      return;
+    }
     cursor.replace(jump);
+    for (var successor : cursor.bb().successors()) {
+      if (deadBbs.contains(successor)) {
+        throw fail("live jump to " + successor.label() + ", which was compiled as dead");
+      }
+      liveBbs.add(successor);
+    }
   }
 
   /// Whether a `return` of `value` sets `R_Visible` on. In GNU-R's bytecode, the instruction that
@@ -1766,20 +1825,7 @@ public final class BC2FirCFGCompiler {
   //   (specifically, that data is what's "pushed", when the future instructions use the data it's
   //   read, and when the data no longer affects further future instructions it's popped).
 
-  /// Assert that all stacks are empty, unless in a loop.
-  ///
-  /// If we return in a loop, the loop stack won't be empty. Additionally, if we return in a for
-  /// loop, the node stack will contain the loop index.
-  ///
-  /// Otherwise, the bytecode compiler pops everything before returning, so the stack should be
-  /// empty. And especially so when we implicitly return at the end of a function.
-  private void assertStackForReturn() {
-    if (loopStack.isEmpty()) {
-      assertStacksAreEmpty();
-    }
-  }
-
-  /// Assert that all stacks are empty, for when the function has ended.
+  /// Assert that all stacks are empty, for when the bytecode has ended.
   private void assertStacksAreEmpty() {
     require(
         stack.isEmpty(),
@@ -1860,6 +1906,9 @@ public final class BC2FirCFGCompiler {
   /// The bytecode is stack-based and IR is SSA-form, see [#push(Argument)] for more
   /// explanation.
   private Argument pop() {
+    if (stack.isEmpty() && isDead) {
+      return new Constant(SEXPs.NULL);
+    }
     require(!stack.isEmpty(), () -> "node stack underflow");
     return stack.removeLast();
   }
@@ -1870,8 +1919,16 @@ public final class BC2FirCFGCompiler {
   /// The bytecode is stack-based and IR is SSA-form, see [#push(Argument)] for more
   /// explanation.
   private Argument top() {
-    require(!stack.isEmpty(), () -> "no node on stack");
-    return stack.getLast();
+    return peek(0);
+  }
+
+  /// The node `depth` below the top of the "virtual stack", without popping.
+  private Argument peek(int depth) {
+    if (stack.size() <= depth && isDead) {
+      return new Constant(SEXPs.NULL);
+    }
+    require(stack.size() > depth, () -> "no node on stack at depth " + depth);
+    return stack.get(stack.size() - 1 - depth);
   }
 
   /// Add data that will be referenced by later for loop instructions (via [#topLoop()] and
